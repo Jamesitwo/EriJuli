@@ -35,10 +35,13 @@ function gmailStatus(userId) {
     configured,
     connected: Boolean(conn),
     email: conn ? conn.email : '',
+    autoMinutes: conn ? Number(conn.auto_minutes) : 0,
+    lastSyncAt: conn ? conn.last_sync_at : null,
+    lastSyncError: conn ? conn.last_sync_error : '',
     message: !configured
       ? 'Gmail no está conectado. Puedes registrar movimientos a mano o importarlos por CSV mientras tanto.'
       : conn
-        ? `Gmail conectado como ${conn.email}. Puedes sincronizar tus correos de banco.`
+        ? `Gmail conectado como ${conn.email}.`
         : 'Credenciales de Google listas. Conecta tu cuenta de Gmail para leer los avisos de tu banco.',
     scopes: SCOPES,
   };

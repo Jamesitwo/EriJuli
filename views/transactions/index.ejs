@@ -113,13 +113,14 @@
 <!-- Listado -->
 <section class="card">
   <div class="card-head">
-    <h2><%= movements.length %> movimientos</h2>
+    <h2><%= total === 1 ? '1 movimiento' : total.toLocaleString('es-CO') + ' movimientos' %></h2>
     <a class="btn btn-ghost btn-sm" href="/exportar/movimientos.csv">Exportar CSV</a>
   </div>
   <% if (!movements.length) { %>
     <p class="muted">No hay movimientos con esos filtros.</p>
   <% } %>
-  <div class="stack">
+  <% if (offset > 0) { %><p class="muted"><small>Mostrando desde el movimiento <%= offset + 1 %>. <a href="/movimientos?<%= new URLSearchParams(Object.entries(filters).filter(function (e) { return e[0] !== 'desde' && e[1]; })).toString() %>">Volver al inicio</a></small></p><% } %>
+  <div class="stack tx-list" id="tx-list">
     <% movements.forEach(function (t) { %>
       <div class="tx-row">
         <a class="tx-icon <%= t.kind %>" href="/movimientos/<%= t.id %>/editar"><%= t.kind === 'ingreso' ? '↑' : t.kind === 'gasto' ? '↓' : '⇄' %></a>
@@ -139,4 +140,7 @@
       </div>
     <% }) %>
   </div>
+  <% if (hasMore) { %>
+    <a class="btn btn-ghost btn-block mt-1" id="tx-more" href="<%= nextUrl %>" data-shown="<%= offset + movements.length %>" data-total="<%= total %>">Ver más movimientos (<%= (total - offset - movements.length).toLocaleString('es-CO') %> restantes)</a>
+  <% } %>
 </section>

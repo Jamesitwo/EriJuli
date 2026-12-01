@@ -45,10 +45,15 @@ app.use((req, res, next) => {
 app.use('/escanear', express.json({ limit: '12mb' })); // foto para leer el recibo
 app.use(express.urlencoded({ extended: true, limit: '10mb' })); // 10 MB: fotos de recibos
 app.use(express.json({ limit: '1mb' }));
+// Compresión: estáticos de texto en memoria (brotli/gzip) y páginas al vuelo
+const compress = require('./src/compress');
+app.use(compress.staticText(path.join(__dirname, 'public')));
+app.use(compress.dynamic());
 app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders(res, file) {
     // El service worker y el manifest siempre frescos; el resto (con ?v=) se puede guardar un día
     if (/sw\.js$|manifest\.webmanifest$/.test(file)) res.set('Cache-Control', 'no-cache');
+    else if (/[\\/]fonts[\\/]/.test(file)) res.set('Cache-Control', 'public, max-age=31536000, immutable');
     else res.set('Cache-Control', 'public, max-age=86400');
   },
 }));
@@ -87,6 +92,7 @@ require('./src/services/backup').scheduleBackups();
 
 // Notificaciones en el celular: revisa alertas cada hora
 require('./src/services/push').scheduleAlerts();
+require('./src/services/gmailAuto').scheduleGmailSync(); // revisa el correo del banco solo
 
 // Rutas protegidas
 const protectedRoutes = [

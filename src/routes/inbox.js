@@ -40,6 +40,7 @@ router.get('/bandeja', (req, res) => {
     categories: db.prepare('SELECT * FROM categories WHERE user_id = ? AND archived = 0 ORDER BY kind, name').all(req.user.id),
     sources: db.prepare('SELECT * FROM income_sources WHERE user_id = ? AND archived = 0 ORDER BY name').all(req.user.id),
     cards: db.prepare('SELECT * FROM credit_cards WHERE user_id = ? AND archived = 0 ORDER BY name').all(req.user.id),
+    pushCount: db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?').get(req.user.id).n,
   });
 });
 

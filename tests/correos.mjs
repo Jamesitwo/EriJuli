@@ -82,6 +82,29 @@ ok(ahorro && true, 'Otra cuenta sin 4 dígitos no interfiere');
 const again = await gmail.syncUser(u, { days: 30 });
 ok(again.duplicados === 5 && again.propuestos === 0, 'Volver a sincronizar no duplica (RC-10)', JSON.stringify(again));
 
+// ---------- Revisión automática (sin pulsar Sincronizar)
+process.env.GOOGLE_CLIENT_ID = 'x'; process.env.GOOGLE_CLIENT_SECRET = 'y';
+const auto = require('../src/services/gmailAuto');
+const conn0 = db.prepare('SELECT auto_minutes, last_sync_at FROM gmail_connections WHERE user_id = ?').get(u);
+ok(conn0.auto_minutes === 30 && conn0.last_sync_at === null, 'La revisión automática viene activa cada 30 min');
+mails.m6 = [AN, 'Bancolombia: Recibiste una transferencia de PEDRO PEREZ por $50,000 en tu cuenta **7890 el 17/11/2026 a las 10:05.'];
+query = '';
+await auto.runCycle();
+ok(!!P('Transferencia de PEDRO%'), 'La revisión automática trae el correo nuevo a la Bandeja');
+ok(/newer_than:30d/.test(query), 'La primera revisión automática mira 30 días', query);
+const c1 = db.prepare('SELECT last_sync_at, last_sync_error FROM gmail_connections WHERE user_id = ?').get(u);
+ok(!!c1.last_sync_at && c1.last_sync_error === '', 'Guarda la hora de la última revisión');
+query = '';
+await auto.runCycle();
+ok(query === '', 'No vuelve a revisar antes de que toque');
+db.prepare("UPDATE gmail_connections SET last_sync_at = datetime('now', '-31 minutes') WHERE user_id = ?").run(u);
+await auto.runCycle();
+ok(/newer_than:3d/.test(query), 'Cuando toca, revisa de nuevo (solo los últimos 3 días)', query);
+db.prepare("UPDATE gmail_connections SET auto_minutes = 0, last_sync_at = datetime('now', '-1 day') WHERE user_id = ?").run(u);
+query = '';
+await auto.runCycle();
+ok(query === '', 'Con la revisión automática apagada no revisa');
+
 // ---------- Ver el correo dentro de la app
 ok(a && a.email_link === 'https://mail.google.com/mail/u/correo%40gmail.com/#all/m1', 'El enlace abre ese correo en la cuenta correcta de Gmail', a && a.email_link);
 ok(gmail.messageIdFromLink('https://mail.google.com/mail/u/0/#inbox/18c9a7f3b2e4d5a6') === '18c9a7f3b2e4d5a6', 'Reconoce enlaces viejos (#inbox)');

@@ -7,20 +7,26 @@ const { db } = require('../db');
  * una transferencia mueve sin contar como ingreso ni gasto.
  */
 function containerBalances(userId) {
-  const rows = db.prepare(`
+  // Una sola pasada por los movimientos (agrupados por cuenta) en vez de 4 subconsultas por bolsillo
+  return db.prepare(`
+    WITH flows AS (
+      SELECT container_to_id AS cid, SUM(amount) AS inflow, 0 AS outflow
+        FROM transactions WHERE user_id = ? AND kind IN ('ingreso', 'transferencia') AND container_to_id IS NOT NULL
+        GROUP BY container_to_id
+      UNION ALL
+      SELECT container_from_id AS cid, 0 AS inflow, SUM(amount) AS outflow
+        FROM transactions WHERE user_id = ? AND kind IN ('gasto', 'transferencia') AND container_from_id IS NOT NULL
+        GROUP BY container_from_id
+    ),
+    totals AS (SELECT cid, SUM(inflow) AS inflow, SUM(outflow) AS outflow FROM flows GROUP BY cid)
     SELECT c.*, b.name AS bank_name, b.color AS bank_color, b.kind AS bank_kind,
-      c.initial_balance
-      + COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.user_id = c.user_id AND t.kind = 'ingreso' AND t.container_to_id = c.id), 0)
-      + COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.user_id = c.user_id AND t.kind = 'transferencia' AND t.container_to_id = c.id), 0)
-      - COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.user_id = c.user_id AND t.kind = 'gasto' AND t.container_from_id = c.id), 0)
-      - COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.user_id = c.user_id AND t.kind = 'transferencia' AND t.container_from_id = c.id), 0)
-      AS balance
+      c.initial_balance + COALESCE(t.inflow, 0) - COALESCE(t.outflow, 0) AS balance
     FROM containers c
     JOIN banks b ON b.id = c.bank_id
+    LEFT JOIN totals t ON t.cid = c.id
     WHERE c.user_id = ? AND c.archived = 0
     ORDER BY (b.kind = 'efectivo'), b.name, c.kind DESC, c.name
-  `).all(userId);
-  return rows;
+  `).all(userId, userId, userId);
 }
 
 function bankTotals(userId) {

@@ -10,6 +10,42 @@
   </p>
 
   <% if (gmail.connected) { %>
+    <!-- Revisión automática -->
+    <%
+      const ago = function (utc) {
+        if (!utc) return 'todavía no';
+        const min = Math.max(0, Math.round((Date.now() - Date.parse(String(utc).replace(' ', 'T') + 'Z')) / 60000));
+        if (min < 1) return 'hace un momento';
+        if (min < 60) return 'hace ' + min + ' min';
+        const h = Math.round(min / 60); if (h < 24) return 'hace ' + h + (h === 1 ? ' hora' : ' horas');
+        const d = Math.round(h / 24); return 'hace ' + d + (d === 1 ? ' día' : ' días');
+      };
+      const freq = [[0, 'Solo cuando pulse Sincronizar'], [15, 'Cada 15 minutos'], [30, 'Cada 30 minutos'], [60, 'Cada hora'], [180, 'Cada 3 horas']];
+    %>
+    <div class="auto-sync mt-1">
+      <div class="auto-sync-status">
+        <span class="auto-dot <%= gmail.lastSyncError ? 'err' : gmail.autoMinutes ? 'on' : 'off' %>"></span>
+        <span>
+          <strong><%= gmail.autoMinutes ? 'Revisión automática activa' : 'Revisión automática apagada' %></strong>
+          <small class="muted">Última revisión: <%= ago(gmail.lastSyncAt) %><%= gmail.lastSyncError ? ' · ' + gmail.lastSyncError : '' %></small>
+        </span>
+      </div>
+      <form method="post" action="/gmail/automatico" class="auto-sync-form">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <label class="visually-hidden" for="auto-min">Revisar mi correo</label>
+        <select id="auto-min" name="minutos" onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()">
+          <% freq.forEach(function (f) { %><option value="<%= f[0] %>" <%= gmail.autoMinutes === f[0] ? 'selected' : '' %>><%= f[1] %></option><% }) %>
+        </select>
+        <noscript><button class="btn btn-ghost btn-sm" type="submit">Guardar</button></noscript>
+      </form>
+      <% if (gmail.autoMinutes && !pushCount) { %>
+        <p class="muted"><small>Para que te avise al celular cuando lleguen movimientos, activa las notificaciones en <a href="/seguridad">Seguridad</a>.</small></p>
+      <% } %>
+      <% if (!senders.length) { %>
+        <p class="muted"><small>Autoriza primero el remitente de tu banco (abajo) para que la revisión automática tenga qué leer.</small></p>
+      <% } %>
+    </div>
+
     <!-- Sincronizar -->
     <form method="post" action="/gmail/sincronizar" class="filter-grid mt-1">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">

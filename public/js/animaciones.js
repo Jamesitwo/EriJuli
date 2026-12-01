@@ -7,15 +7,16 @@
 
   // 1. Orden de entrada para las cascadas (--i)
   $$('.stack, .pockets, .cards-grid, .menu-list').forEach((list) => {
-    [...list.children].slice(0, 14).forEach((el, i) => el.style.setProperty('--i', i));
+    [...list.children].slice(0, 10).forEach((el, i) => el.style.setProperty('--i', i));
   });
-  $$('.stack > div').forEach((group) => [...group.children].filter((c) => c.classList.contains('tx-row')).slice(0, 14).forEach((el, i) => el.style.setProperty('--i', i)));
+  $$('.stack > div').forEach((group) => [...group.children].filter((c) => c.classList.contains('tx-row')).slice(0, 10).forEach((el, i) => el.style.setProperty('--i', i)));
   $$('.chart svg').forEach((svg) => {
     $$('.bar-in', svg).forEach((b, i) => b.style.setProperty('--i', i));
     $$('.bar-ex', svg).forEach((b, i) => b.style.setProperty('--i', i));
   });
 
   // 2. Cifras de dinero que cuentan hasta su valor ($1.320.000)
+  const NF = new Intl.NumberFormat('es-CO');
   const MONEY = /^([^\d]*?)(\d{1,3}(?:\.\d{3})*)(,\d+)?(.*)$/;
   function countUp(el) {
     if (el.dataset.counted) return;
@@ -27,13 +28,13 @@
     const target = Number(m[2].replace(/\./g, ''));
     if (!target || target < 1000) return;
     const [, pre, , dec = '', post] = m;
-    const start = performance.now(), dur = Math.min(1100, 500 + Math.log10(target) * 90);
+    const start = performance.now(), dur = Math.min(600, 280 + Math.log10(target) * 45);
     el.classList.add('is-counting');
     el.style.minWidth = el.offsetWidth + 'px';
     const step = (t) => {
       const k = Math.min(1, (t - start) / dur);
       const eased = 1 - Math.pow(1 - k, 4);
-      el.textContent = pre + Math.round(target * eased).toLocaleString('es-CO') + (k === 1 ? dec : '') + post;
+      el.textContent = pre + NF.format(Math.round(target * eased)) + (k === 1 ? dec : '') + post;
       if (k < 1) requestAnimationFrame(step);
       else { el.classList.remove('is-counting'); el.style.minWidth = ''; }
     };

@@ -1,6 +1,6 @@
 // Service Worker: la app abre rápido y funciona sin conexión en modo lectura
-const CACHE = 'erijuli-v19';
-const SHELL = ['/', '/css/app.css', '/css/controles.css', '/js/app.js', '/js/controles.js', '/js/ux.js', '/css/ux.css', '/js/features.js', '/css/features.css', '/js/animaciones.js', '/css/animaciones.css', '/manifest.webmanifest', '/icon.svg'];
+const CACHE = 'erijuli-v21';
+const SHELL = ['/fonts/figtree.woff2', '/fonts/bricolage-grotesque.woff2', '/css/app.css', '/css/controles.css', '/js/app.js', '/js/controles.js', '/js/ux.js', '/css/ux.css', '/js/features.js', '/css/features.css', '/js/animaciones.js', '/css/animaciones.css', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -17,14 +17,19 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
 
   // Páginas: red primero, caché como respaldo (modo sin conexión)
   if (req.mode === 'navigate') {
     e.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
+          // Copia para usar sin conexión (nunca lo marcado como privado, p. ej. los correos)
+          if (res.ok && !/no-store/.test(res.headers.get('Cache-Control') || '')) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(req, copy));
+          }
           return res;
         })
         .catch(() => caches.match(req).then((r) => r || caches.match('/')))
@@ -32,7 +37,19 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Estáticos: caché primero
+  // Solo archivos estáticos van por la caché; los datos (listas, exportes…) siempre a la red
+  if (!/^\/(css|js|fonts)\/|\.(svg|png|webmanifest|woff2)$/.test(url.pathname)) return;
+
+  // Con versión (?v=) o fuentes: no cambian, se sirven de la caché sin volver a pedirlos
+  if (url.search.includes('v=') || url.pathname.startsWith('/fonts/')) {
+    e.respondWith(caches.match(req).then((cached) => cached || fetch(req).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+      return res;
+    })));
+    return;
+  }
+
+  // Resto de estáticos: caché primero y se actualiza por detrás
   e.respondWith(
     caches.match(req).then((cached) => {
       const fetched = fetch(req).then((res) => {

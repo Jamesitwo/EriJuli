@@ -12,29 +12,29 @@
 .sidebar { view-transition-name: ej-sidebar; }
 .bottom-nav { view-transition-name: ej-bottomnav; }
 .topbar-title { view-transition-name: ej-title; }
-::view-transition-old(root) { animation: ej-vt-out .18s ease both; }
-::view-transition-new(root) { animation: ej-vt-in .32s var(--ease-out) both; }
-::view-transition-old(ej-title) { animation: ej-vt-out .15s ease both; }
-::view-transition-new(ej-title) { animation: ej-title-in .38s var(--ease-out) both; }
+::view-transition-old(root) { animation: ej-vt-out .1s ease both; }
+::view-transition-new(root) { animation: ej-vt-in .2s var(--ease-out) both; }
+::view-transition-old(ej-title) { animation: ej-vt-out .1s ease both; }
+::view-transition-new(ej-title) { animation: ej-title-in .22s var(--ease-out) both; }
 ::view-transition-group(ej-sidebar), ::view-transition-group(ej-bottomnav) { animation: none; }
 @keyframes ej-vt-out { to { opacity: 0; transform: translateY(-4px); } }
-@keyframes ej-vt-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes ej-vt-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes ej-title-in { from { opacity: 0; transform: translateX(-10px); } }
 
 /* ---------- Barras que se llenan ---------- */
 .progress-bar, .meter-bar, .pocket .progress-bar, .ej-goal-bar > span {
-  animation: ej-fill .9s var(--ease-out) .15s both;
+  animation: ej-fill .55s var(--ease-out) both;
 }
 @keyframes ej-fill { from { clip-path: inset(0 100% 0 0 round 999px); } to { clip-path: inset(0 0 0 0 round 999px); } }
 .progress-bar.warning, .seg-pend { background-size: 200% 100%; }
-.progress-bar.danger { animation: ej-fill .9s var(--ease-out) .15s both, ej-pulse-danger 2.4s ease-in-out 1.2s 2; }
+.progress-bar.danger { animation: ej-fill .55s var(--ease-out) both, ej-pulse-danger 2.4s ease-in-out .8s 2; }
 @keyframes ej-pulse-danger { 50% { filter: brightness(1.25); } }
 
 /* ---------- Listas que entran en cascada ---------- */
 .ej-ready .stack > .tx-row, .ej-ready .stack > .bank-row, .ej-ready .stack > div > .tx-row,
 .ej-ready .pockets > .pocket, .ej-ready .cards-grid > .ccard, .ej-ready .menu-list > a, .ej-ready .stack > .limit-row {
-  animation: ej-rise .42s var(--ease-out) backwards;
-  animation-delay: calc(var(--i, 0) * 45ms + 120ms);
+  animation: ej-rise .26s var(--ease-out) backwards;
+  animation-delay: calc(var(--i, 0) * 22ms);
 }
 
 /* ---------- Tarjetas y bolsillos que responden ---------- */
@@ -46,7 +46,7 @@
   a.alert:hover .ic { transform: translateX(3px); }
   a.alert .ic { transition: transform var(--dur-2) var(--ease-out); }
 }
-.pocket::before { transform-origin: left; animation: ej-seam .7s var(--ease-out) .3s backwards; }
+.pocket::before { transform-origin: left; animation: ej-seam .45s var(--ease-out) .1s backwards; }
 @keyframes ej-seam { from { transform: scaleX(0); } }
 
 /* ---------- Botones ---------- */
@@ -64,20 +64,21 @@
 @keyframes ej-ripple { to { transform: scale(1); opacity: 0; } }
 
 /* Botón + flotante: aparece con rebote y gira al tocarlo */
-.bn-fab { animation: ej-pop-in .5s var(--ease-spring) .2s backwards; transition: transform .2s var(--ease-spring), box-shadow .2s; }
+.ej-first .bn-fab { animation: ej-pop-in .45s var(--ease-spring) .1s backwards; }
+.bn-fab { transition: transform .2s var(--ease-spring), box-shadow .2s; }
 .bn-fab:active { transform: scale(.9) rotate(90deg); }
 @media (hover: hover) { .bn-fab:hover { transform: translateY(-2px) rotate(90deg); box-shadow: 0 10px 24px rgba(15,92,69,.35); } }
 @keyframes ej-pop-in { from { transform: scale(.4); opacity: 0; } }
 
 /* Navegación: el ícono activo da un saltico y lleva una marca */
-.bottom-nav a.active .bn-icon { animation: ej-hop .45s var(--ease-spring) both; }
+.bottom-nav a.active .bn-icon { animation: ej-hop .3s var(--ease-spring) both; }
 .bottom-nav a.active::after { content: ""; position: absolute; top: -9px; left: 50%; width: 22px; height: 3px; margin-left: -11px; border-radius: 0 0 3px 3px; background: var(--monte); animation: ej-grow-x .35s var(--ease-out) both; }
 @keyframes ej-hop { 40% { transform: translateY(-4px); } }
 @keyframes ej-grow-x { from { transform: scaleX(0); } }
 .side-nav a { transition: background-color var(--dur-1), color var(--dur-1), transform var(--dur-1); }
 @media (hover: hover) { .side-nav a:hover { transform: translateX(2px); } }
-.side-nav a.active .ic { animation: ej-hop .45s var(--ease-spring) both; }
-.bn-count { animation: ej-pop-in .4s var(--ease-spring) .5s backwards; }
+.side-nav a.active .ic { animation: ej-hop .3s var(--ease-spring) both; }
+.ej-first .bn-count { animation: ej-pop-in .35s var(--ease-spring) .3s backwards; }
 
 /* ---------- Selección de bolsillos, categorías y opciones ---------- */
 .ej-pick { transition: transform .18s var(--ease-spring), background-color var(--dur-2), border-color var(--dur-2), box-shadow var(--dur-2); }
@@ -126,7 +127,7 @@ details[open]::details-content { height: auto; }
 .chart-end { animation: ej-pop-in .5s var(--ease-spring) 1.3s backwards; }
 .chart-end::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid var(--monte); animation: ej-ping 2s ease-out 1.8s infinite; }
 @keyframes ej-ping { from { transform: scale(.6); opacity: .8; } to { transform: scale(1.8); opacity: 0; } }
-.bar-in, .bar-ex { transform-box: fill-box; transform-origin: bottom; animation: ej-bar .7s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 50ms + 200ms); }
+.bar-in, .bar-ex { transform-box: fill-box; transform-origin: bottom; animation: ej-bar .45s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 25ms); }
 @keyframes ej-bar { from { transform: scaleY(0); } }
 
 /* ---------- Bloqueo ---------- */

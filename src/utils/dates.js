@@ -7,8 +7,17 @@ const DEFAULT_TZ = 'America/Bogota';
 // Zona horaria de la persona que hace la petición (RN-06). La fija requireAuth.
 const tzStore = new AsyncLocalStorage();
 
+// Crear un Intl.DateTimeFormat es caro: se guarda uno por zona horaria
+const formatters = new Map();
+function dayFormatter(tz) {
+  let f = formatters.get(tz);
+  if (!f) { f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }); formatters.set(tz, f); }
+  return f;
+}
+
 function validTimeZone(tz) {
-  try { new Intl.DateTimeFormat('en-CA', { timeZone: tz }); return true; } catch { return false; }
+  if (formatters.has(tz)) return true;
+  try { dayFormatter(tz); return true; } catch { return false; }
 }
 
 function currentTimeZone() {
@@ -18,7 +27,7 @@ function currentTimeZone() {
 
 function todayISO() {
   // "Hoy" según la zona horaria del usuario (Bogotá por defecto)
-  return new Date().toLocaleDateString('en-CA', { timeZone: currentTimeZone() });
+  return dayFormatter(currentTimeZone()).format(new Date());
 }
 
 function parseISO(iso) {

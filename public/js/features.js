@@ -209,3 +209,31 @@
   frame.addEventListener('load', () => { fit(); setTimeout(fit, 400); setTimeout(fit, 1500); });
   window.addEventListener('resize', fit);
 })();
+
+// Movimientos: "Ver más" trae los siguientes 50 y los agrega a la lista sin recargar la página
+(() => {
+  const list = document.getElementById('tx-list');
+  if (!list) return;
+  document.addEventListener('click', async (e) => {
+    const more = e.target.closest('#tx-more');
+    if (!more || more.dataset.loading) return;
+    e.preventDefault();
+    more.dataset.loading = '1';
+    const label = more.textContent;
+    more.textContent = 'Cargando…';
+    try {
+      const r = await fetch(more.href, { headers: { Accept: 'text/html' }, credentials: 'same-origin' });
+      const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+      const rows = doc.querySelectorAll('#tx-list > .tx-row');
+      const frag = document.createDocumentFragment();
+      rows.forEach((row) => frag.appendChild(document.importNode(row, true)));
+      list.appendChild(frag);
+      const next = doc.getElementById('tx-more');
+      if (next) { more.href = next.getAttribute('href'); more.textContent = next.textContent; delete more.dataset.loading; }
+      else more.remove();
+    } catch {
+      more.textContent = label; delete more.dataset.loading;
+      window.location.href = more.href;
+    }
+  });
+})();

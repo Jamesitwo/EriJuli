@@ -62,9 +62,11 @@ router.post('/gmail/sincronizar', async (req, res) => {
   try {
     const days = Math.min(Math.max(1, Number(req.body.dias) || 30), 365);
     const r = await gmail.syncUser(req.user.id, { days });
+    require('../services/gmailAuto').recordSync(req.user.id);
     log(req.user.id, 'gmail', null, 'sincronizar', `${r.leidos} leídos, ${r.propuestos} propuestos, ${r.duplicados} duplicados, ${r.sinProcesar} sin procesar`);
     setFlash(req, 'success', `Sincronización lista: ${r.leidos} correos leídos, ${r.propuestos} movimientos propuestos, ${r.duplicados} duplicados ignorados, ${r.sinProcesar} sin procesar.`);
   } catch (e) {
+    require('../services/gmailAuto').recordSync(req.user.id, e.message);
     setFlash(req, 'error', e.message);
   }
   res.redirect('/bandeja');
@@ -94,6 +96,19 @@ router.post('/gmail/remitentes', (req, res) => {
 router.post('/gmail/remitentes/:id/eliminar', (req, res) => {
   db.prepare('DELETE FROM email_senders WHERE user_id = ? AND id = ?').run(req.user.id, req.params.id);
   setFlash(req, 'success', 'Remitente eliminado.');
+  res.redirect('/bandeja');
+});
+
+// Cada cuánto se revisa el correo solo (0 = solo cuando la persona pulsa Sincronizar)
+router.post('/gmail/automatico', (req, res) => {
+  const { OPTIONS } = require('../services/gmailAuto');
+  const minutes = Number(req.body.minutos);
+  if (!OPTIONS.includes(minutes)) { setFlash(req, 'error', 'Elige una frecuencia válida.'); return res.redirect('/bandeja'); }
+  db.prepare('UPDATE gmail_connections SET auto_minutes = ? WHERE user_id = ?').run(minutes, req.user.id);
+  log(req.user.id, 'gmail', null, 'revisión automática', minutes ? `cada ${minutes} min` : 'apagada');
+  setFlash(req, 'success', minutes
+    ? `Listo: la app revisará tu correo sola cada ${minutes >= 60 ? (minutes / 60) + (minutes === 60 ? ' hora' : ' horas') : minutes + ' minutos'} y te avisará cuando haya movimientos nuevos.`
+    : 'Revisión automática apagada. Usa "Sincronizar ahora" cuando quieras.');
   res.redirect('/bandeja');
 });
 

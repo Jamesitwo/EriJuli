@@ -28,6 +28,8 @@ function formOptions(userId, user) {
 // Listado de movimientos con filtros
 router.get('/movimientos', (req, res) => {
   const { kind, container_id, category_id, from, to, q } = req.query;
+  const PAGE = 50; // se muestran de a 50; "Ver más" trae los siguientes sin recargar
+  const offset = Math.max(0, Math.min(Number(req.query.desde) || 0, 100000));
   const where = ['t.user_id = ?'];
   const params = [req.user.id];
   if (kind && ['ingreso', 'gasto', 'transferencia'].includes(kind)) { where.push('t.kind = ?'); params.push(kind); }
@@ -52,11 +54,17 @@ router.get('/movimientos', (req, res) => {
     LEFT JOIN categories c ON c.id = t.category_id
     LEFT JOIN income_sources s ON s.id = t.income_source_id
     WHERE ${where.join(' AND ')}
-    ORDER BY t.date DESC, t.id DESC LIMIT 300
-  `).all(...params);
+    ORDER BY t.date DESC, t.id DESC LIMIT ? OFFSET ?
+  `).all(...params, PAGE + 1, offset);
+  const hasMore = movements.length > PAGE;
+  if (hasMore) movements.pop();
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM transactions t WHERE ${where.join(' AND ')}`).get(...params).n;
+  const nextQuery = new URLSearchParams(Object.entries(req.query).filter(([k, v]) => k !== 'desde' && v));
+  nextQuery.set('desde', String(offset + PAGE));
 
   res.render('transactions/index', {
-    title: 'Movimientos', movements, ...formOptions(req.user.id, req.user),
+    title: 'Movimientos', movements, total, offset, hasMore, nextUrl: '/movimientos?' + nextQuery.toString(),
+    ...formOptions(req.user.id, req.user),
     filters: req.query, formatMoney,
   });
 });

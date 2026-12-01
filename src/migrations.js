@@ -25,6 +25,11 @@ function migrate(db) {
   // Últimos 4 dígitos de la cuenta, para reconocerla en los correos del banco (RC-06, RC-21)
   addColumn(db, 'containers', 'last4', "TEXT NOT NULL DEFAULT ''");
 
+  // --- Revisión automática de Gmail (cada cuánto, y cómo le fue a la última)
+  addColumn(db, 'gmail_connections', 'auto_minutes', 'INTEGER NOT NULL DEFAULT 30'); // 0 = solo manual
+  addColumn(db, 'gmail_connections', 'last_sync_at', 'TEXT');
+  addColumn(db, 'gmail_connections', 'last_sync_error', "TEXT NOT NULL DEFAULT ''");
+
   // --- Recuperar contraseña
   db.exec(`CREATE TABLE IF NOT EXISTS password_resets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -76,6 +81,7 @@ function migrate(db) {
     amount INTEGER NOT NULL DEFAULT 0
   )`);
   db.exec('CREATE INDEX IF NOT EXISTS idx_splits_tx ON transaction_splits (transaction_id)');
+
   // Una línea por categoría: los gastos divididos aportan cada parte; los demás, su categoría
   db.exec('DROP VIEW IF EXISTS category_lines');
   db.exec(`CREATE VIEW category_lines AS
@@ -165,6 +171,19 @@ function migrate(db) {
     label TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
+
+  // --- Índices para que la app siga rápida con años de movimientos
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_tx_user_kind_date ON transactions (user_id, kind, date);
+    CREATE INDEX IF NOT EXISTS idx_tx_from ON transactions (container_from_id, kind);
+    CREATE INDEX IF NOT EXISTS idx_tx_to ON transactions (container_to_id, kind);
+    CREATE INDEX IF NOT EXISTS idx_tx_card ON transactions (card_id, kind, date);
+    CREATE INDEX IF NOT EXISTS idx_tx_category ON transactions (category_id);
+    CREATE INDEX IF NOT EXISTS idx_tx_loan ON transactions (loan_id);
+    CREATE INDEX IF NOT EXISTS idx_containers_user ON containers (user_id, archived);
+    CREATE INDEX IF NOT EXISTS idx_proposed_user ON proposed_movements (user_id, status);
+    CREATE INDEX IF NOT EXISTS idx_attach_tx ON attachments (transaction_id);
+    CREATE INDEX IF NOT EXISTS idx_fixed_inst_user ON fixed_instances (user_id, period_id);`);
+  db.exec('PRAGMA optimize');
 }
 
 module.exports = { migrate };

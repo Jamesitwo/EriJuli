@@ -203,6 +203,8 @@ try {
   ok(one('SELECT COUNT(*) n FROM transactions').n === nTx, 'Descartar no afecta saldos');
   r = await get('/bandeja'); ok(r.status === 200, 'Página de la bandeja');
   await step('Autorizar remitente', '/gmail/remitentes', { sender: 'alertas@bancolombia.com.co', label: 'Bancolombia', bank_id: bank.id });
+  await get('/bandeja');
+  r = await post('/gmail/automatico', { minutos: '7' }); ok(/^error/.test(await flashOf(r.loc)), 'Frecuencia de revisión inválida se rechaza');
   r = await get('/gmail/conectar'); ok([200, 302].includes(r.status), 'Conectar Gmail responde', `${r.status} ${r.loc}`);
 
   // ----- Configuración y categorías
@@ -249,11 +251,19 @@ try {
   await step('Crear tarjeta', '/tarjetas', { name: 'Visa', last4: '4821', credit_limit: '2.000.000', initial_debt: '0', cut_day: '30', due_day: '15', color: '#2b56c4', bank_id: bank.id });
   const card = one("SELECT * FROM credit_cards WHERE name = 'Visa'"); ok(card && card.credit_limit === 200000000 && card.last4 === '4821', 'Tarjeta con cupo y últimos 4');
   const cuentaAntes = bal(cuenta.id);
-  await step('Compra con tarjeta', '/movimientos', { kind: 'gasto', amount: '300.000', date: '2026-10-20', description: 'Zapatos', container_from_id: `tarjeta:${card.id}`, expense_type: 'variable' });
+  // Fechas relativas a hoy: una compra antes del último corte (día 30) y otra después
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const cutOf = (y, m) => new Date(Date.UTC(y, m, Math.min(30, new Date(Date.UTC(y, m + 1, 0)).getUTCDate())));
+  const hoy = new Date(dates0() + 'T00:00:00Z');
+  let lastCut = cutOf(hoy.getUTCFullYear(), hoy.getUTCMonth());
+  if (iso(lastCut) >= dates0()) lastCut = cutOf(hoy.getUTCFullYear(), hoy.getUTCMonth() - 1);
+  const antesCorte = iso(new Date(lastCut.getTime() - 10 * 86400000));
+  const despuesCorte = iso(new Date(lastCut.getTime() + 86400000));
+  await step('Compra con tarjeta', '/movimientos', { kind: 'gasto', amount: '300.000', date: antesCorte, description: 'Zapatos', container_from_id: `tarjeta:${card.id}`, expense_type: 'variable' });
   const comp = one("SELECT * FROM transactions WHERE description = 'Zapatos'");
   ok(comp && comp.card_id === card.id && comp.container_from_id === null, 'La compra queda en la tarjeta');
   ok(bal(cuenta.id) === cuentaAntes, 'La compra con tarjeta no saca plata de la cuenta');
-  await step('Compra después del corte', '/movimientos', { kind: 'gasto', amount: '50.000', date: '2026-11-10', description: 'Cine', container_from_id: `tarjeta:${card.id}`, expense_type: 'variable' });
+  await step('Compra después del corte', '/movimientos', { kind: 'gasto', amount: '50.000', date: despuesCorte, description: 'Cine', container_from_id: `tarjeta:${card.id}`, expense_type: 'variable' });
   r = await get(`/tarjetas/${card.id}`);
   ok(r.status === 200 && r.text.includes('$350.000'), 'Detalle muestra deuda $350.000', r.status);
   ok(/Pagar <strong[^>]*>\$300\.000/.test(r.text), 'Pago del periodo = compras hasta el corte ($300.000)');
@@ -404,6 +414,29 @@ try {
     r = await get(p); ok(r.status === 200 && !/Algo salió mal/.test(r.text), 'Página ' + p, r.status);
   }
 
+  // ----- Rendimiento: lista por páginas y compresión
+  { const run2 = (sql, ...a) => { const d = new DatabaseSync(DB); try { return d.prepare(sql).run(...a); } finally { d.close(); } };
+    const d = new DatabaseSync(DB); d.exec('BEGIN');
+    const ins = d.prepare("INSERT INTO transactions (user_id, kind, amount, date, description, container_from_id, expense_type, origin) VALUES (?, 'gasto', 100, '2025-01-01', ?, ?, 'variable', 'manual')");
+    for (let i = 0; i < 60; i++) ins.run(U, 'Relleno ' + i, cuenta.id);
+    d.exec('COMMIT'); d.close();
+    const totalTx = one('SELECT COUNT(*) n FROM transactions WHERE user_id = ?', U).n;
+    r = await get('/movimientos');
+    const rows1 = (r.text.match(/class="tx-row"/g) || []).length;
+    ok(rows1 === 50 && /id="tx-more"/.test(r.text) && r.text.includes(totalTx.toLocaleString('es-CO') + ' movimientos'), 'Movimientos se muestran de a 50 con el total', rows1);
+    const next = /id="tx-more" href="([^"]+)"/.exec(r.text)[1].replace(/&amp;/g, '&');
+    r = await get(next);
+    ok((r.text.match(/class="tx-row"/g) || []).length === Math.min(50, totalTx - 50) && /desde=50/.test(next), '"Ver más" trae los siguientes', next);
+    r = await get('/movimientos?q=Relleno&desde=50');
+    ok((r.text.match(/class="tx-row"/g) || []).length === 10 && !/id="tx-more"/.test(r.text), 'La última página no ofrece más (y respeta los filtros)');
+    run2("DELETE FROM transactions WHERE description LIKE 'Relleno %'");
+    const rc = await fetch(BASE + '/css/app.css?v=7', { headers: { 'accept-encoding': 'br' } });
+    ok(rc.headers.get('content-encoding') === 'br' && /immutable/.test(rc.headers.get('cache-control') || ''), 'CSS comprimido y guardado en el navegador');
+    const rh = await fetch(BASE + '/movimientos', { headers: { cookie, 'accept-encoding': 'gzip' } });
+    ok(rh.headers.get('content-encoding') === 'gzip' && (await rh.text()).includes('Movimientos'), 'Páginas comprimidas');
+    const rf = await fetch(BASE + '/fonts/figtree.woff2');
+    ok(rf.status === 200 && /immutable/.test(rf.headers.get('cache-control') || ''), 'Fuentes servidas por la app'); }
+
   // ----- Requisitos nuevos: efectivo, últimos 4, zona horaria, remitentes por dominio, tarjeta en la bandeja, Excel
   const run = (sql, ...a) => { const d = new DatabaseSync(DB); try { return d.prepare(sql).run(...a); } finally { d.close(); } };
   await get('/bancos');
@@ -436,6 +469,8 @@ try {
   r = await post('/gmail/remitentes', { sender: 'esto no sirve' }); ok(/^error/.test(await flashOf(r.loc)), 'Remitente inválido se rechaza');
   r = await post('/gmail/remitentes', { sender: 'notificacionesbancolombia.com' });
   ok(one("SELECT COUNT(*) n FROM email_senders WHERE user_id = ? AND sender = 'notificacionesbancolombia.com'", U).n === 1, 'Remitente repetido no se duplica');
+  await get('/bandeja');
+  r = await post('/gmail/automatico', { minutos: '7' }); ok(/^error/.test(await flashOf(r.loc)), 'Frecuencia de revisión inválida se rechaza');
   r = await get('/gmail/conectar'); ok(r.status === 302 && /bandeja/.test(r.loc || ''), 'Conectar Gmail exige consentimiento o configuración');
 
   const pid = run(`INSERT INTO proposed_movements (user_id, status, kind, amount, date, description, card_id, reason)

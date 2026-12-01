@@ -100,8 +100,17 @@ La bandeja de revisión ya funciona con propuestas manuales y CSV. Para leer cor
 2. Configura la pantalla de consentimiento y credenciales **OAuth** (tipo Web).
 3. Define `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` en las variables de entorno.
 4. Agrega como redirect URI: `https://TU-APP.up.railway.app/gmail/callback`
-5. En la app: **Bandeja → Conectar Gmail** y autoriza los remitentes de tu banco
-   (ej. `alertas@bancolombia.com`). Luego pulsa **Sincronizar**.
+5. En la app: **Bandeja → Conectar Gmail** (acepta el aviso de privacidad) y autoriza los
+   remitentes de tu banco. Para Bancolombia basta el botón **Autorizar alertas de Bancolombia**
+   (dominio `notificacionesbancolombia.com`, que cubre `an.` y `ayn.`). Luego pulsa **Sincronizar**.
+6. En **Bancos → Administrar → Editar** escribe los **últimos 4 dígitos** de cada cuenta (y en
+   Tarjetas los de cada tarjeta): así la app sabe de qué cuenta o tarjeta es cada correo.
+
+**Revisión automática:** después de conectar, la app revisa tu correo sola cada 30 minutos
+(se cambia en la Bandeja: 15 min, 30 min, 1 hora, 3 horas o solo manual) y te manda una
+notificación al celular cuando llegan movimientos nuevos (actívalas en *Seguridad*).
+En Railway el servicio debe quedar siempre encendido: no actives *App Sleeping / Serverless*.
+Para apagarla en todo el servidor: `GMAIL_AUTO_DISABLED=true`.
 
 Lo que hace la app con tu correo (privacidad primero):
 
@@ -111,6 +120,11 @@ Lo que hace la app con tu correo (privacidad primero):
   al correo; **nunca el cuerpo del correo ni números completos de cuenta**.
 - Los movimientos quedan como **propuestos**: tú los aceptas, editas o descartas.
 - Aprende tus decisiones ("este comercio → esta categoría y cuenta") y evita duplicados.
+- Bancolombia: reconoce ingresos ("Recibiste…") y egresos ("Pagaste…"), valores tipo `$100,000`
+  y `$6,500.00`, fecha día/mes/año con hora de 24 h y la cuenta por `*1234` o `**1234`.
+  Los pagos por QR a una llave quedan sin categoría para que tú la elijas; los retiros en
+  cajero se proponen como movimiento de la cuenta al **Efectivo**.
+- Política de privacidad pública en `/privacidad` (enlázala en la pantalla de consentimiento de Google).
 
 > Nota: si la app está abierta al público, Google exige verificación para el permiso
 > restringido de Gmail; con usuarios limitados (modo prueba) no es necesario.
@@ -125,7 +139,10 @@ en Android: menú del navegador → *Instalar aplicación*; en iPhone: *Comparti
 
 - **Automáticos**: cada día se genera un respaldo completo de la base de datos y se
   conservan los últimos 7.
-- **Manuales**: *Importar / exportar → Respaldo completo de la cuenta* descarga un `.db`.
+- **Tus datos en Excel**: *Importar / exportar → Todos mis datos en Excel* (cada persona descarga
+  solo lo suyo). En *Configuración → Eliminar mi cuenta* se borra la cuenta con todo lo guardado.
+- **Respaldo del servidor (.db)**: trae los datos de todas las personas, por eso solo lo descarga
+  quien administra (`ADMIN_EMAIL`, o la única cuenta si solo hay una).
 
 ## 📁 Estructura
 

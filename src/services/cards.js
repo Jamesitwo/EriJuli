@@ -15,7 +15,8 @@ function cutDates(card, today = todayISO()) {
   const t = parseISO(today);
   let y = t.getFullYear(), m = t.getMonth();
   let last = dateOf(y, m, card.cut_day);
-  if (last > today) { m -= 1; if (m < 0) { m = 11; y -= 1; } last = dateOf(y, m, card.cut_day); }
+  // El corte cierra al final de su día: las compras de ese mismo día todavía entran en ese extracto
+  if (last >= today) { m -= 1; if (m < 0) { m = 11; y -= 1; } last = dateOf(y, m, card.cut_day); }
   const lp = parseISO(last);
   let ny = lp.getFullYear(), nm = lp.getMonth() + 1; if (nm > 11) { nm = 0; ny += 1; }
   const next = dateOf(ny, nm, card.cut_day);
