@@ -148,6 +148,38 @@ try {
   const fe2 = one("SELECT id FROM fixed_expenses WHERE description = 'Gimnasio'").id;
   await step('Eliminar gasto fijo', `/gastos-fijos/${fe2}/eliminar`, {}, () => ok(!one('SELECT 1 FROM fixed_expenses WHERE id = ?', fe2), 'Fijo eliminado'));
 
+  await step('Fijo con día 30', '/gastos-fijos', { description: 'Administración', amount: '150.000', due_day: '30', frequency: 'mensual' });
+  ok(one("SELECT due_day d FROM fixed_expenses WHERE description = 'Administración'").d === 30, 'Se puede elegir día de pago 29, 30 o 31');
+  { const fa = one("SELECT id FROM fixed_expenses WHERE description = 'Administración'").id; await step('Quitar fijo de prueba', `/gastos-fijos/${fa}/eliminar`, {}); }
+
+  // ----- Registrar un movimiento como gasto fijo y elegir cuál es
+  await step('Crear fijo Internet', '/gastos-fijos', { description: 'Internet hogar', amount: '90.000', category_id: servicios, container_id: cuenta.id, due_day: '8', frequency: 'mensual' });
+  await get('/gastos-fijos');
+  const net = one("SELECT fi.* FROM fixed_instances fi JOIN fixed_expenses fe ON fe.id = fi.fixed_expense_id WHERE fe.description = 'Internet hogar' AND fi.status = 'pendiente'");
+  ok(!!net, 'Internet genera su pendiente');
+  r = await get('/movimientos/nuevo');
+  ok(new RegExp('<option value="' + net.id + '"[^>]*data-amount="9000000"').test(r.text) && /¿Cuál gasto fijo estás pagando\?/.test(r.text), 'El formulario lista los gastos fijos pendientes');
+  r = await get('/movimientos/nuevo?fijo=' + net.id);
+  ok(new RegExp('<option value="' + net.id + '"[^>]*selected').test(r.text) && /value="fijo" selected/.test(r.text), 'Desde Gastos fijos llega con el fijo ya elegido');
+  await step('Pagar el fijo desde el formulario', '/movimientos', { kind: 'gasto', amount: '95.000', date: dates0(), description: '', expense_type: 'fijo', fixed_instance_id: String(net.id), category_id: servicios, container_from_id: cuenta.id });
+  const netTx = one('SELECT * FROM transactions WHERE fixed_instance_id = ?', net.id);
+  const net2 = one('SELECT * FROM fixed_instances WHERE id = ?', net.id);
+  ok(netTx && netTx.description === 'Internet hogar' && netTx.expense_type === 'fijo', 'El movimiento queda ligado al gasto fijo (y toma su nombre)', JSON.stringify(netTx));
+  ok(net2.status === 'pagado' && net2.transaction_id === netTx.id && net2.amount === 9500000, 'El fijo queda pagado con el valor real', JSON.stringify(net2));
+  r = await get('/movimientos/nuevo');
+  ok(!new RegExp('<option value="' + net.id + '"').test(r.text), 'Un fijo pagado ya no aparece para pagarlo otra vez');
+  r = await post('/movimientos', { kind: 'gasto', amount: '95.000', date: dates0(), expense_type: 'fijo', fixed_instance_id: String(net.id), container_from_id: cuenta.id });
+  ok(/^error/.test(await flashOf(r.loc)), 'No deja pagar dos veces el mismo fijo');
+  r = await get(`/movimientos/${netTx.id}/editar`);
+  ok(new RegExp('<option value="' + net.id + '"[^>]*selected').test(r.text), 'Al editar se ve a qué fijo corresponde');
+  await step('Cambiar a gasto variable', `/movimientos/${netTx.id}`, { kind: 'gasto', amount: '95.000', date: dates0(), description: 'Internet hogar', expense_type: 'variable', fixed_instance_id: String(net.id), category_id: servicios, container_from_id: cuenta.id });
+  const net3 = one('SELECT * FROM fixed_instances WHERE id = ?', net.id);
+  ok(net3.status === 'pendiente' && net3.transaction_id === null && net3.amount === 9000000 && one('SELECT fixed_instance_id f FROM transactions WHERE id = ?', netTx.id).f === null, 'Si deja de ser fijo, el fijo vuelve a pendiente con su valor', JSON.stringify(net3));
+  await step('Volver a ligarlo', `/movimientos/${netTx.id}`, { kind: 'gasto', amount: '95.000', date: dates0(), description: 'Internet hogar', expense_type: 'fijo', fixed_instance_id: String(net.id), category_id: servicios, container_from_id: cuenta.id });
+  ok(one('SELECT status FROM fixed_instances WHERE id = ?', net.id).status === 'pagado', 'Al editar se puede ligar de nuevo');
+  await step('Eliminar el pago del fijo', `/movimientos/${netTx.id}/eliminar`, {});
+  ok(one('SELECT status FROM fixed_instances WHERE id = ?', net.id).status === 'pendiente', 'Borrar el movimiento deja el fijo pendiente');
+
   // ----- Presupuesto
   const per = one('SELECT * FROM periods WHERE user_id = ? ORDER BY start_date DESC', U);
   await step('Definir presupuesto', '/presupuesto', { period_id: per.id, budget_amount: '600.000' },
@@ -234,7 +266,9 @@ try {
   ok(rb.status === 200 && (await rb.arrayBuffer()).byteLength > 1000, 'Descargar respaldo');
 
   // ----- Reportes, historial y cierre de periodo
-  r = await get('/reportes'); ok(r.status === 200 && r.text.includes('Transporte'), 'Reportes por categoría');
+  r = await get('/reportes'); ok(r.status === 200, 'Reportes del periodo actual');
+  { const pt = one("SELECT t.period_id p FROM transactions t JOIN categories c ON c.id = t.category_id WHERE t.user_id = ? AND c.name = 'Transporte' LIMIT 1", U);
+    r = await get('/reportes?periodo=' + pt.p); ok(r.status === 200 && r.text.includes('Transporte'), 'Reportes por categoría'); }
   r = await get('/historial'); ok(r.status === 200, 'Historial de cambios');
   ok(one('SELECT COUNT(*) n FROM audit_log WHERE user_id = ?', U).n > 20, 'La auditoría registra los cambios');
   await step('Cerrar periodo', `/presupuesto/${per.id}/cerrar`, {});

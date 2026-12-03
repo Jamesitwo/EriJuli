@@ -97,8 +97,26 @@
       <select id="expense_type" name="expense_type">
         <option value="variable" <%= (tx && tx.expense_type === 'variable') ? 'selected' : '' %>>Variable (sale del presupuesto)</option>
         <option value="extra" <%= (tx && tx.expense_type === 'extra') ? 'selected' : '' %>>Extra (sale de un bolsillo)</option>
-        <option value="fijo" <%= (tx && tx.expense_type === 'fijo') ? 'selected' : '' %>>Fijo (recurrente)</option>
+        <option value="fijo" <%= ((tx && tx.expense_type === 'fijo') || (!tx && preset.fijo)) ? 'selected' : '' %>>Fijo (recurrente)</option>
       </select>
+    </div>
+    <% const fixedSel = String((tx && tx.fixed_instance_id) || preset.fijo || ''); %>
+    <div class="field" id="field-fixed" <%= ((tx && tx.expense_type === 'fijo') || (!tx && preset.fijo)) ? '' : 'hidden' %>>
+      <label for="fixed_instance_id">¿Cuál gasto fijo estás pagando?</label>
+      <% if (fixedInstances.length) { %>
+        <select id="fixed_instance_id" name="fixed_instance_id">
+          <option value="">Ninguno de la lista</option>
+          <% let lastGroup = null; fixedInstances.forEach(function (f) { const group = f.other_period ? 'Atrasados (' + (f.period_label || 'periodo anterior') + ')' : 'Pendientes de este periodo'; %>
+            <% if (group !== lastGroup) { if (lastGroup !== null) { %></optgroup><% } %><optgroup label="<%= group %>"><% lastGroup = group; } %>
+            <option value="<%= f.id %>" data-amount="<%= f.amount %>" data-description="<%= f.description %>" data-category="<%= f.category_id || '' %>" data-container="<%= f.container_id || '' %>" data-method="<%= f.payment_method || '' %>" <%= fixedSel === String(f.id) ? 'selected' : '' %>>
+              <%= f.description %> · <%= formatMoney(f.amount, currency) %><%= f.due_date ? ' · vence el ' + Number(String(f.due_date).slice(8, 10)) : '' %><%= f.status === 'pagado' ? ' (este)' : '' %>
+            </option>
+          <% }); if (lastGroup !== null) { %></optgroup><% } %>
+        </select>
+        <small class="muted" id="fixed-hint">Al elegirlo se llenan el valor, la descripción, la categoría y la cuenta, y queda marcado como pagado.</small>
+      <% } else { %>
+        <p class="muted">No tienes gastos fijos pendientes en este periodo. <a href="/gastos-fijos">Registra tus gastos fijos</a> (arriendo, servicios, plan de celular…) para elegirlos aquí.</p>
+      <% } %>
     </div>
     <div class="field">
       <label for="category_id">Categoría</label>

@@ -119,6 +119,8 @@ input[type="checkbox"]:checked, input[type="radio"]:checked { animation: ej-sele
 :root { interpolate-size: allow-keywords; }
 details::details-content { height: 0; overflow: clip; transition: height .3s var(--ease-out), content-visibility .3s allow-discrete; }
 details[open]::details-content { height: auto; }
+/* Con un calendario o lista desplegable abierto adentro, no se recorta (si no, el panel se ve cortado) */
+details[open]:has(.ej-panel:not([hidden]))::details-content { overflow: visible; }
 .filters-more:not([hidden]) { animation: ej-rise .28s var(--ease-out); }
 
 /* ---------- Gráficas ---------- */

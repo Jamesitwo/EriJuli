@@ -50,7 +50,7 @@ router.post('/gastos-fijos', (req, res) => {
   const info = db.prepare(`INSERT INTO fixed_expenses (user_id, description, amount, category_id, container_id, due_day, frequency, payment_method)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(req.user.id, description, amount, req.body.category_id || null, req.body.container_id || null,
-      Math.min(Math.max(1, Number(req.body.due_day) || 1), 28), req.body.frequency === 'quincenal' ? 'quincenal' : 'mensual',
+      Math.min(Math.max(1, Number(req.body.due_day) || 1), 31), req.body.frequency === 'quincenal' ? 'quincenal' : 'mensual',
       String(req.body.payment_method || '').trim());
   log(req.user.id, 'fixed_expense', info.lastInsertRowid, 'crear', `${description} · ${formatMoney(amount, req.user.currency)}`);
   const period = ensurePeriod(req.user);
@@ -65,7 +65,7 @@ router.post('/gastos-fijos/:id/editar', (req, res) => {
   db.prepare(`UPDATE fixed_expenses SET description = ?, amount = ?, category_id = ?, container_id = ?, due_day = ?, frequency = ?, payment_method = ?, active = ? WHERE id = ?`)
     .run(String(req.body.description || f.description).trim(), parseAmount(req.body.amount) || f.amount,
       req.body.category_id || null, req.body.container_id || null,
-      Math.min(Math.max(1, Number(req.body.due_day) || f.due_day), 28),
+      Math.min(Math.max(1, Number(req.body.due_day) || f.due_day), 31),
       req.body.frequency === 'quincenal' ? 'quincenal' : 'mensual',
       String(req.body.payment_method || '').trim(), req.body.active ? 1 : 0, f.id);
   log(req.user.id, 'fixed_expense', f.id, 'editar', req.body.description || f.description);

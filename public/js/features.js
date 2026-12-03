@@ -237,3 +237,47 @@
     }
   });
 })();
+
+// Gasto fijo: al elegir "Fijo" se muestran los gastos fijos pendientes; al escoger uno se llena el formulario
+(() => {
+  const type = document.getElementById('expense_type');
+  const box = document.getElementById('field-fixed');
+  if (!type || !box) return;
+  const sel = document.getElementById('fixed_instance_id');
+  const form = document.getElementById('tx-form');
+  const auto = new Map(); // campo -> valor que puso la app (para no pisar lo que la persona escribió)
+  const mark = (el) => { if (!el) return; el.classList.remove('is-suggested'); void el.offsetWidth; el.classList.add('is-suggested'); };
+  const canFill = (el) => el && (!el.value || auto.get(el) === el.value);
+  const fillInput = (el, value) => {
+    if (!el || !canFill(el)) return;
+    el.value = value; auto.set(el, el.value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    auto.set(el, el.value); // por si el campo se formatea solo (ej. 1.200.000)
+    mark(el);
+  };
+  const fillSelect = (el, value) => {
+    if (!el || !value || !canFill(el)) return;
+    const opt = [...el.options].find((o) => o.value === String(value));
+    if (!opt || opt.hidden || opt.disabled) return;
+    el.value = String(value); auto.set(el, el.value);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    mark(el.nextElementSibling && el.nextElementSibling.classList.contains('ej-picker') ? el.nextElementSibling : el);
+  };
+  const isNew = form && form.dataset.new === '1';
+  function apply() {
+    const o = sel && sel.selectedOptions[0];
+    if (!o || !o.value) return;
+    fillInput(document.getElementById('amount'), String(Math.round(Number(o.dataset.amount) / 100)));
+    fillInput(document.getElementById('description'), o.dataset.description);
+    fillSelect(document.getElementById('category_id'), o.dataset.category);
+    fillSelect(document.getElementById('container_from_id'), o.dataset.container);
+  }
+  const sync = () => {
+    box.hidden = type.value !== 'fijo';
+    if (sel) sel.disabled = type.value !== 'fijo';
+  };
+  type.addEventListener('change', sync);
+  if (sel) sel.addEventListener('change', apply);
+  sync();
+  if (isNew && sel && sel.value && type.value === 'fijo') apply(); // llegó desde "Registrar pago" en Gastos fijos
+})();

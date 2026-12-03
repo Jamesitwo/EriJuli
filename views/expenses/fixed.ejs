@@ -64,6 +64,7 @@
                 <input type="date" name="date" value="<%= dates.todayISO() %>">
               </div>
               <button class="btn btn-primary btn-sm" type="submit">Confirmar pago</button>
+              <small class="muted">¿Pagaste otro valor, con tarjeta o quieres guardar la foto del recibo? <a href="/movimientos/nuevo?fijo=<%= fi.id %>">Registrar el pago completo</a></small>
             </form>
           </details>
         <% } %>
@@ -102,7 +103,7 @@
             </div>
             <div class="field">
               <label>Día de pago</label>
-              <input name="due_day" type="number" min="1" max="28" value="<%= f.due_day %>">
+              <input name="due_day" type="number" min="1" max="31" value="<%= f.due_day %>" oninvalid="this.setCustomValidity('Escribe un día entre 1 y 31.')" oninput="this.setCustomValidity('')">
             </div>
           </div>
           <div class="field-row">
@@ -157,7 +158,8 @@
         </div>
         <div class="field">
           <label for="f-day">Día de pago</label>
-          <input id="f-day" name="due_day" type="number" min="1" max="28" value="1">
+          <input id="f-day" name="due_day" type="number" min="1" max="31" value="1" oninvalid="this.setCustomValidity('Escribe un día entre 1 y 31.')" oninput="this.setCustomValidity('')">
+          <small class="muted">Si el mes tiene menos días (ej. febrero), vence el último día del mes.</small>
         </div>
       </div>
       <div class="field-row">

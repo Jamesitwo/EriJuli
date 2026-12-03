@@ -15,8 +15,28 @@ const { scanDataUrl } = require('../services/receiptScan');
 
 const router = express.Router();
 
-function formOptions(userId, user) {
+/**
+ * Gastos fijos que se pueden pagar con este movimiento: los pendientes del periodo actual
+ * y los atrasados de periodos anteriores (más el que ya tenga el movimiento, si se está editando).
+ */
+function fixedOptions(user, currentId = null) {
+  if (!user) return [];
+  const period = ensurePeriod(user);
+  return db.prepare(`
+    SELECT fi.id, fi.description, fi.amount, fi.due_date, fi.status, fi.period_id, fe.category_id, fe.container_id, fe.payment_method,
+      p.label AS period_label, (fi.period_id <> ?) AS other_period
+    FROM fixed_instances fi
+    LEFT JOIN fixed_expenses fe ON fe.id = fi.fixed_expense_id
+    LEFT JOIN periods p ON p.id = fi.period_id
+    WHERE fi.user_id = ? AND (
+      (fi.status = 'pendiente' AND (fi.period_id = ? OR p.end_date < ?)) OR fi.id = ?)
+    ORDER BY (fi.period_id = ?) DESC, fi.due_date
+    LIMIT 40`).all(period.id, user.id, period.id, period.start_date, currentId || 0, period.id);
+}
+
+function formOptions(userId, user, currentFixedId = null) {
   return {
+    fixedInstances: fixedOptions(user, currentFixedId),
     cards: listCards(userId),
     limits: user ? categoryProgress(user) : {},
     containers: containerBalances(userId), // incluye bank_name y el saldo actual de cada cuenta o bolsillo
@@ -102,6 +122,14 @@ function readMovement(req, fallbackKind, editing = null) {
     parts = sp.parts;
   }
   const category = parts.length ? [...parts].sort((a, b) => b.amount - a.amount)[0].category_id : (body.category_id || null);
+  // ¿A qué gasto fijo corresponde? (solo gastos marcados como fijos)
+  let fixedInstance = null;
+  if (kind === 'gasto' && body.expense_type === 'fijo' && body.fixed_instance_id) {
+    fixedInstance = db.prepare('SELECT * FROM fixed_instances WHERE user_id = ? AND id = ?').get(req.user.id, body.fixed_instance_id) || null;
+    if (!fixedInstance) return { error: 'Ese gasto fijo no existe.' };
+    const mine = editing && editing.fixed_instance_id === fixedInstance.id;
+    if (fixedInstance.status === 'pagado' && !mine) return { error: `"${fixedInstance.description}" ya estaba pagado en ese periodo.` };
+  }
   return {
     data: {
       kind, amount, date: body.date || todayISO(),
@@ -112,11 +140,24 @@ function readMovement(req, fallbackKind, editing = null) {
       container_to_id: kind === 'gasto' ? null : to.id,
       card_id: kind === 'gasto' && card ? card.id : null,
       expense_type: kind === 'gasto' ? (['fijo', 'variable', 'extra'].includes(body.expense_type) ? body.expense_type : 'variable') : 'variable',
+      fixed_instance_id: fixedInstance ? fixedInstance.id : null,
+      fixed_description: fixedInstance ? fixedInstance.description : '',
       notes: String(body.notes || '').trim(),
       parts,
       receipt: body.receipt_data,
     },
   };
+}
+
+/** Deja un gasto fijo como pagado con este movimiento (con el valor que realmente se pagó). */
+function markFixedPaid(instanceId, transactionId, date, amount) {
+  db.prepare(`UPDATE fixed_instances SET status = 'pagado', paid_date = ?, transaction_id = ?, amount = ? WHERE id = ?`)
+    .run(date, transactionId, amount, instanceId);
+}
+
+function releaseFixed(instanceId) {
+  db.prepare(`UPDATE fixed_instances SET status = 'pendiente', paid_date = NULL, transaction_id = NULL,
+    amount = COALESCE((SELECT fe.amount FROM fixed_expenses fe WHERE fe.id = fixed_instances.fixed_expense_id), amount) WHERE id = ?`).run(instanceId);
 }
 
 // Formulario de nuevo movimiento (gasto, ingreso o transferencia)
@@ -134,17 +175,18 @@ router.post('/movimientos', (req, res) => {
   const label = data.kind === 'ingreso' ? 'Ingreso' : data.kind === 'gasto' ? 'Gasto' : 'Movimiento';
   const id = db.tx(() => {
     const info = db.prepare(`INSERT INTO transactions
-      (user_id, kind, amount, date, description, category_id, income_source_id, container_from_id, container_to_id, card_id, expense_type, period_id, origin, notes, email_link)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`)
-      .run(req.user.id, data.kind, data.amount, data.date, data.description || label,
+      (user_id, kind, amount, date, description, category_id, income_source_id, container_from_id, container_to_id, card_id, expense_type, fixed_instance_id, period_id, origin, notes, email_link)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`)
+      .run(req.user.id, data.kind, data.amount, data.date, data.description || data.fixed_description || label,
         data.category_id, data.income_source_id, data.container_from_id, data.container_to_id, data.card_id,
-        data.expense_type, period.id, data.notes, String(req.body.email_link || '').trim());
+        data.expense_type, data.fixed_instance_id, period.id, data.notes, String(req.body.email_link || '').trim());
     if (data.parts.length) saveSplits(info.lastInsertRowid, data.parts);
+    if (data.fixed_instance_id) markFixedPaid(data.fixed_instance_id, info.lastInsertRowid, data.date, data.amount);
     return info.lastInsertRowid;
   });
   const saved = data.receipt ? attachments.saveDataUrl(req.user.id, id, data.receipt) : null;
   log(req.user.id, 'transaction', id, `crear ${data.kind}`, `${formatMoney(data.amount, req.user.currency)} · ${data.description}`);
-  setFlash(req, 'success', `${label} registrado: ${formatMoney(data.amount, req.user.currency)}${saved ? ' (con foto del recibo)' : ''}.`);
+  setFlash(req, 'success', `${label} registrado: ${formatMoney(data.amount, req.user.currency)}${saved ? ' (con foto del recibo)' : ''}${data.fixed_instance_id ? `. "${data.fixed_description}" quedó como pagado` : ''}.`);
   res.redirect(req.body.back && String(req.body.back).startsWith('/') ? req.body.back : '/movimientos');
 });
 
@@ -154,7 +196,7 @@ router.get('/movimientos/:id/editar', (req, res) => {
   if (!tx) return res.redirect('/movimientos');
   res.render('transactions/form', {
     title: 'Editar movimiento', tx, splits: splitsFor(tx.id), files: attachments.forTransaction(req.user.id, tx.id),
-    ...formOptions(req.user.id, req.user), preset: {}, formatMoney,
+    ...formOptions(req.user.id, req.user, tx.fixed_instance_id), preset: {}, formatMoney,
   });
 });
 
@@ -176,11 +218,14 @@ router.post('/movimientos/:id', (req, res) => {
   const period = ensurePeriod(req.user, data.date);
   db.tx(() => {
     db.prepare(`UPDATE transactions SET kind = ?, amount = ?, date = ?, description = ?, category_id = ?, income_source_id = ?,
-      container_from_id = ?, container_to_id = ?, card_id = ?, expense_type = ?, period_id = ?, notes = ?, updated_at = datetime('now')
+      container_from_id = ?, container_to_id = ?, card_id = ?, expense_type = ?, fixed_instance_id = ?, period_id = ?, notes = ?, updated_at = datetime('now')
       WHERE id = ?`)
       .run(data.kind, data.amount, data.date, data.description, data.category_id, data.income_source_id,
-        data.container_from_id, data.container_to_id, data.card_id, data.expense_type, period.id, data.notes, tx.id);
+        data.container_from_id, data.container_to_id, data.card_id, data.expense_type, data.fixed_instance_id, period.id, data.notes, tx.id);
     saveSplits(tx.id, data.parts);
+    // Si cambió el gasto fijo (o dejó de ser fijo), el anterior vuelve a quedar pendiente
+    if (tx.fixed_instance_id && tx.fixed_instance_id !== data.fixed_instance_id) releaseFixed(tx.fixed_instance_id);
+    if (data.fixed_instance_id) markFixedPaid(data.fixed_instance_id, tx.id, data.date, data.amount);
   });
   if (data.receipt) attachments.saveDataUrl(req.user.id, tx.id, data.receipt);
   log(req.user.id, 'transaction', tx.id, 'editar', `Ahora: ${formatMoney(data.amount, req.user.currency)} · ${data.description}`);

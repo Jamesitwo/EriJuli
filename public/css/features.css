@@ -217,3 +217,5 @@ select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .auto-dot.on { background: var(--monte); box-shadow: 0 0 0 4px var(--monte-soft); }
 .auto-dot.err { background: var(--alerta); box-shadow: 0 0 0 4px var(--alerta-soft); }
 .auto-sync-form select { width: 100%; }
+#field-fixed[hidden] { display: none !important; }
+#fixed_instance_id { text-overflow: ellipsis; }
