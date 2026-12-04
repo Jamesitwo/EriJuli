@@ -228,3 +228,7 @@ select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .debit-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .debit-tags .badge { display: inline-flex; gap: 4px; align-items: center; }
 .ej-pick.debito { background: var(--surface); border-color: var(--line-strong); border-style: dashed; }
+
+/* Números de una misma tarjeta (virtual, adicional) */
+.number-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.number-row form { margin-left: auto; }

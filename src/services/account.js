@@ -19,6 +19,8 @@ function exportSheets(userId) {
   const balances = new Map(containerBalances(userId).map((c) => [c.id, c.balance]));
 
   const sheets = [];
+  const extra = require('./cardNumbers').numbersByCard(userId);
+  const otros = (type, id) => (extra[type].get(id) || []).map((n) => `${n.label} •••• ${n.last4}`).join(', ');
   sheets.push({
     name: 'Resumen', columns: ['Dato', 'Valor'], rows: [
       ['Nombre', u.name || ''], ['Correo', u.email], ['Moneda', u.currency], ['Zona horaria', u.timezone],
@@ -65,15 +67,15 @@ function exportSheets(userId) {
   });
 
   sheets.push({
-    name: 'Tarjetas', columns: ['Nombre', 'Banco', 'Últimos 4', 'Cupo', 'Deuda inicial', 'Día de corte', 'Día de pago', 'Archivada'], money: [3, 4],
+    name: 'Tarjetas', columns: ['Nombre', 'Banco', 'Últimos 4', 'Cupo', 'Deuda inicial', 'Día de corte', 'Día de pago', 'Archivada', 'Otros números'], money: [3, 4],
     rows: all(`SELECT k.*, b.name AS bank FROM credit_cards k LEFT JOIN banks b ON b.id = k.bank_id WHERE k.user_id = ? ORDER BY k.name`, userId)
-      .map((k) => [k.name, k.bank || '', k.last4 || '', money(k.credit_limit), money(k.initial_debt), k.cut_day, k.due_day, k.archived ? 'Sí' : 'No']),
+      .map((k) => [k.name, k.bank || '', k.last4 || '', money(k.credit_limit), money(k.initial_debt), k.cut_day, k.due_day, k.archived ? 'Sí' : 'No', otros('credito', k.id)]),
   });
 
   sheets.push({
-    name: 'Tarjetas débito', columns: ['Nombre', 'Últimos 4', 'Saca de', 'Archivada'],
+    name: 'Tarjetas débito', columns: ['Nombre', 'Últimos 4', 'Saca de', 'Archivada', 'Otros números'],
     rows: all(`SELECT d.*, c.name AS cont, b.name AS bank FROM debit_cards d JOIN containers c ON c.id = d.container_id JOIN banks b ON b.id = c.bank_id
-      WHERE d.user_id = ? ORDER BY d.name`, userId).map((d) => [d.name, d.last4 || '', `${d.bank} · ${d.cont}`, d.archived ? 'Sí' : 'No']),
+      WHERE d.user_id = ? ORDER BY d.name`, userId).map((d) => [d.name, d.last4 || '', `${d.bank} · ${d.cont}`, d.archived ? 'Sí' : 'No', otros('debito', d.id)]),
   });
 
   sheets.push({

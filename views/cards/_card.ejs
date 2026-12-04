@@ -3,7 +3,7 @@
   <div class="ccard-top">
     <div>
       <div class="ccard-name"><%= c.name %></div>
-      <small class="muted"><%= [c.bank_name, c.last4 ? '•••• ' + c.last4 : ''].filter(Boolean).join(' · ') %></small>
+      <small class="muted"><%= [c.bank_name, c.last4 ? '•••• ' + c.last4 : ''].filter(Boolean).join(' · ') %><% (c.numbers || []).forEach(function (n) { %> · <%= n.label.toLowerCase() %> •••• <%= n.last4 %><% }) %></small>
     </div>
     <% if (s.overdue) { %><span class="badge badge-danger">Pago vencido</span>
     <% } else if (s.toPay > 0 && s.daysToDue <= 5) { %><span class="badge badge-warning">Paga en <%= s.daysToDue === 0 ? 'hoy' : s.daysToDue + (s.daysToDue === 1 ? ' día' : ' días') %></span>

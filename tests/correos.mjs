@@ -112,6 +112,19 @@ await gmail.syncUser(u, { days: 3 });
 const dm = P('Compra en EXITO%');
 ok(dm && dm.kind === 'gasto' && dm.container_from_id === ahorro && dm.card_id === null && /Tarjeta débito \*3344/.test(dm.reason), 'Compra con débito *3344 se propone desde su cuenta', JSON.stringify(dm));
 
+// ---------- Versión virtual: otros 4 dígitos de una tarjeta ya registrada
+db.prepare("INSERT INTO card_numbers (user_id, card_type, card_id, last4, label) VALUES (?, 'credito', ?, '9911', 'Virtual')").run(u, card);
+mails.m9 = [AN, 'Bancolombia: Compraste $59,900.00 en AMAZON con tu tarjeta *9911 el 19/11/2026 21:15.'];
+await gmail.syncUser(u, { days: 3 });
+const vm = P('Compra en AMAZON%');
+ok(vm && vm.card_id === card && vm.container_from_id === null && /virtual \*9911/.test(vm.reason), 'La compra con la tarjeta virtual va a la misma tarjeta de crédito', JSON.stringify(vm));
+const dId = db.prepare("SELECT id FROM debit_cards WHERE last4 = '3344'").get().id;
+db.prepare("INSERT INTO card_numbers (user_id, card_type, card_id, last4, label) VALUES (?, 'debito', ?, '5050', 'Virtual')").run(u, dId);
+mails.m10 = [AN, 'Bancolombia: Compraste $8,000.00 en RAPPI con tu tarjeta debito *5050 el 19/11/2026 22:01.'];
+await gmail.syncUser(u, { days: 3 });
+const vd = P('Compra en RAPPI%');
+ok(vd && vd.container_from_id === ahorro && vd.card_id === null, 'La débito virtual saca de la misma cuenta', JSON.stringify(vd));
+
 // ---------- Ver el correo dentro de la app
 ok(a && a.email_link === 'https://mail.google.com/mail/u/correo%40gmail.com/#all/m1', 'El enlace abre ese correo en la cuenta correcta de Gmail', a && a.email_link);
 ok(gmail.messageIdFromLink('https://mail.google.com/mail/u/0/#inbox/18c9a7f3b2e4d5a6') === '18c9a7f3b2e4d5a6', 'Reconoce enlaces viejos (#inbox)');

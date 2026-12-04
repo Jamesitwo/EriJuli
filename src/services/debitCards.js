@@ -6,10 +6,11 @@
 const { db } = require('../db');
 
 function listDebitCards(userId, { withArchived = false } = {}) {
+  const extra = require('./cardNumbers').numbersByCard(userId).debito;
   return db.prepare(`SELECT d.*, c.name AS container_name, c.archived AS container_archived, b.name AS bank_name, b.kind AS bank_kind
     FROM debit_cards d JOIN containers c ON c.id = d.container_id JOIN banks b ON b.id = c.bank_id
     WHERE d.user_id = ? ${withArchived ? '' : 'AND d.archived = 0 AND c.archived = 0'}
-    ORDER BY b.name, d.name`).all(userId);
+    ORDER BY b.name, d.name`).all(userId).map((d) => ({ ...d, numbers: extra.get(d.id) || [] }));
 }
 
 function debitCardById(userId, id) {

@@ -61,7 +61,8 @@ function cardStatus(card, today = todayISO()) {
 function listCards(userId, { withArchived = false } = {}) {
   const cards = db.prepare(`SELECT cc.*, b.name AS bank_name FROM credit_cards cc LEFT JOIN banks b ON b.id = cc.bank_id
     WHERE cc.user_id = ? ${withArchived ? '' : 'AND cc.archived = 0'} ORDER BY cc.name`).all(userId);
-  return cards.map((c) => ({ ...c, status: cardStatus(c) }));
+  const extra = require('./cardNumbers').numbersByCard(userId).credito;
+  return cards.map((c) => ({ ...c, status: cardStatus(c), numbers: extra.get(c.id) || [] }));
 }
 
 function cardById(userId, id) {

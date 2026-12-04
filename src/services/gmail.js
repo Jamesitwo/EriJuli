@@ -269,10 +269,19 @@ function matchAccount(userId, parsed, from) {
   const out = {};
   if (parsed.last4) {
     out.card = db.prepare(`SELECT * FROM credit_cards WHERE user_id = ? AND last4 = ? AND archived = 0`).get(userId, parsed.last4) || null;
+    // Versión virtual / adicional registrada como otro número de una tarjeta
+    const alias = !out.card ? require('./cardNumbers').findByLast4(userId, parsed.last4) : null;
+    if (alias && alias.type === 'credito') out.card = db.prepare('SELECT * FROM credit_cards WHERE user_id = ? AND id = ? AND archived = 0').get(userId, alias.card_id) || null;
+    if (out.card && alias) out.alias = alias;
     if (!out.card) {
       // Tarjeta débito: la compra sale de la cuenta a la que está asociada
       out.debit = db.prepare(`SELECT d.* FROM debit_cards d JOIN containers c ON c.id = d.container_id
         WHERE d.user_id = ? AND d.last4 = ? AND d.archived = 0 AND c.archived = 0`).get(userId, parsed.last4) || null;
+      if (!out.debit && alias && alias.type === 'debito') {
+        out.debit = db.prepare(`SELECT d.* FROM debit_cards d JOIN containers c ON c.id = d.container_id
+          WHERE d.user_id = ? AND d.id = ? AND d.archived = 0 AND c.archived = 0`).get(userId, alias.card_id) || null;
+        if (out.debit) out.alias = alias;
+      }
       if (out.debit) out.container = db.prepare('SELECT * FROM containers WHERE id = ?').get(out.debit.container_id) || null;
     }
     if (!out.card && !out.container) out.container = db.prepare(`SELECT * FROM containers WHERE user_id = ? AND last4 = ? AND archived = 0`).get(userId, parsed.last4) || null;
@@ -335,7 +344,7 @@ async function syncUser(userId, opts = {}) {
 
     const notes = [];
     if (parsed && parsed.time) notes.push(`Hora: ${parsed.time}`);
-    if (parsed && parsed.last4) notes.push(m.debit ? `Tarjeta débito *${parsed.last4} (${m.debit.name})` : `Cuenta *${parsed.last4}${m.byLast4 ? '' : ' (no la reconocí: agrégale los 4 dígitos a tu cuenta o tarjeta)'}`);
+    if (parsed && parsed.last4) notes.push(m.card && m.alias ? `Tarjeta ${m.card.name} (${m.alias.label.toLowerCase()} *${parsed.last4})` : m.debit ? `Tarjeta débito *${parsed.last4} (${m.debit.name}${m.alias ? ', ' + m.alias.label.toLowerCase() : ''})` : `Cuenta *${parsed.last4}${m.byLast4 ? '' : ' (no la reconocí: agrégale los 4 dígitos a tu cuenta o tarjeta)'}`);
     if (parsed && parsed.noCategory && !(rule && rule.category_id)) notes.push('Pago por QR sin comercio: elige la categoría.');
 
     const status = parsed ? 'propuesto' : 'sin_procesar';

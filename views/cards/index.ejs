@@ -55,7 +55,7 @@
             <span class="debit-chip" aria-hidden="true"><svg class="ic ic-sm"><use href="#i-card"/></svg></span>
             <span>
               <strong><%= d.name %><%= d.last4 ? ' •••• ' + d.last4 : '' %></strong>
-              <small class="muted">Saca de <%= d.bank_name %> · <%= d.container_name %><%= acc ? ' · saldo ' + formatMoney(acc.balance, currency) : '' %></small>
+              <small class="muted">Saca de <%= d.bank_name %> · <%= d.container_name %><%= acc ? ' · saldo ' + formatMoney(acc.balance, currency) : '' %><% d.numbers.forEach(function (n) { %> · <%= n.label.toLowerCase() %> •••• <%= n.last4 %><% }) %></small>
             </span>
           </summary>
           <form method="post" action="/tarjetas-debito/<%= d.id %>/editar" class="stack mt-1">
@@ -72,6 +72,25 @@
             </div>
             <button class="btn btn-primary btn-sm" type="submit">Guardar</button>
           </form>
+          <div class="stack mt-1">
+            <strong>Versión virtual u otras</strong>
+            <small class="muted">Otros números de esta misma tarjeta (sacan de la misma cuenta).</small>
+            <% d.numbers.forEach(function (n) { %>
+              <div class="number-row">
+                <span class="badge"><%= n.label %></span><strong>•••• <%= n.last4 %></strong>
+                <form method="post" action="/tarjetas-numeros/<%= n.id %>/eliminar" onsubmit="return confirm('¿Quitar este número de la tarjeta?');">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                  <button class="btn btn-ghost btn-sm" type="submit">Quitar</button>
+                </form>
+              </div>
+            <% }) %>
+            <form method="post" action="/tarjetas-debito/<%= d.id %>/numeros" class="field-row">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <div class="field"><label>Tipo</label><select name="label"><option>Virtual</option><option>Adicional</option><option>Física nueva</option><option>Otra</option></select></div>
+              <div class="field"><label>Últimos 4</label><input name="last4" inputmode="numeric" maxlength="4" required placeholder="7788"></div>
+              <button class="btn btn-ghost btn-sm" type="submit">Agregar número</button>
+            </form>
+          </div>
           <form method="post" action="/tarjetas-debito/<%= d.id %>/eliminar" class="mt-1" onsubmit="return confirm('¿Quitar esta tarjeta débito? Los movimientos que ya hiciste con ella se conservan.');">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
             <button class="btn btn-ghost btn-sm btn-block" type="submit">Quitar tarjeta débito</button>

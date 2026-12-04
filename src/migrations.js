@@ -41,6 +41,17 @@ function migrate(db) {
     archived INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
+  // Otros números de la misma tarjeta (versión virtual, adicional): comparten cupo (crédito) o cuenta (débito)
+  db.exec(`CREATE TABLE IF NOT EXISTS card_numbers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    card_type TEXT NOT NULL CHECK (card_type IN ('credito', 'debito')),
+    card_id INTEGER NOT NULL,
+    last4 TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT 'Virtual',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_card_numbers ON card_numbers (user_id, last4)');
   addColumn(db, 'transactions', 'debit_card_id', 'INTEGER REFERENCES debit_cards(id) ON DELETE SET NULL');
   addColumn(db, 'fixed_expenses', 'debit_card_id', 'INTEGER REFERENCES debit_cards(id) ON DELETE SET NULL');
 

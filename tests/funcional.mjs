@@ -522,6 +522,27 @@ try {
     await step('Quitar tarjeta débito', `/tarjetas-debito/${deb.id}/eliminar`, {});
     ok(one('SELECT archived a FROM debit_cards WHERE id = ?', deb.id).a === 1 && one('SELECT debit_card_id d FROM fixed_expenses WHERE id = ?', sp.id).d === null, 'Con movimientos se archiva (y se conservan)');
     r = await get('/movimientos/nuevo'); ok(!new RegExp('value="debito:' + deb.id + '"').test(r.text), 'Una débito archivada ya no se ofrece');
+    // Otros números (versión virtual) de la débito ya archivada no aplica: se prueba con una nueva y con la de crédito
+    await get(`/tarjetas/${card.id}`);
+    await step('Versión virtual de la tarjeta de crédito', `/tarjetas/${card.id}/numeros`, { label: 'Virtual', last4: '7788' });
+    ok(!!one("SELECT 1 FROM card_numbers WHERE user_id = ? AND card_type = 'credito' AND card_id = ? AND last4 = '7788' AND label = 'Virtual'", U, card.id), 'La virtual queda como otro número de la misma tarjeta');
+    r = await get(`/tarjetas/${card.id}`); ok(/Virtual<\/span><strong>•••• 7788/.test(r.text), 'El detalle muestra la versión virtual');
+    r = await get('/tarjetas'); ok(/virtual •••• 7788/.test(r.text), 'La tarjeta en la lista muestra el número virtual');
+    await get(`/tarjetas/${card.id}`);
+    r = await post(`/tarjetas/${card.id}/numeros`, { label: 'Virtual', last4: '7788' }); ok(/^error/.test(await flashOf(r.loc)), 'No repite un número ya registrado');
+    await get(`/tarjetas/${card.id}`);
+    r = await post(`/tarjetas/${card.id}/numeros`, { label: 'Virtual', last4: card.last4 }); ok(/^error/.test(await flashOf(r.loc)), 'No acepta los dígitos principales como otra versión');
+    await get('/tarjetas');
+    r = await post('/tarjetas-debito', { name: 'Choque', last4: '7788', container_id: String(cuenta.id) }); ok(/^error/.test(await flashOf(r.loc)), 'Una débito no puede usar los dígitos de la virtual');
+    await step('Nueva débito', '/tarjetas-debito', { name: 'Débito Nequi', last4: '1212', container_id: String(cuenta.id) });
+    const deb2 = one("SELECT * FROM debit_cards WHERE user_id = ? AND last4 = '1212' AND archived = 0", U);
+    await step('Débito virtual', `/tarjetas-debito/${deb2.id}/numeros`, { label: 'Virtual', last4: '3434' });
+    r = await get('/tarjetas'); ok(/virtual •••• 3434/.test(r.text), 'La débito muestra su versión virtual');
+    const nid = one("SELECT id FROM card_numbers WHERE last4 = '3434'").id;
+    await step('Quitar número virtual', `/tarjetas-numeros/${nid}/eliminar`, {});
+    ok(!one("SELECT 1 FROM card_numbers WHERE id = ?", nid), 'Se puede quitar un número');
+    await step('Quitar débito sin movimientos', `/tarjetas-debito/${deb2.id}/eliminar`, {});
+    ok(!one('SELECT 1 FROM debit_cards WHERE id = ?', deb2.id), 'Débito sin movimientos se elimina');
     // limpiar
     run4("DELETE FROM transactions WHERE description IN ('Almuerzo débito', 'Retiro débito') OR fixed_instance_id IN (SELECT id FROM fixed_instances WHERE fixed_expense_id = ?)", sp.id);
     run4('DELETE FROM fixed_instances WHERE fixed_expense_id = ?', sp.id); run4('DELETE FROM fixed_expenses WHERE id = ?', sp.id);
