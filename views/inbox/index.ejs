@@ -212,10 +212,28 @@
   <% } %>
 </section>
 
+<!-- Mes que se está revisando -->
+<% const curMonth = months.find(function (m) { return m.m === month; }); const others = pendingTotal - (curMonth ? curMonth.n : 0); %>
+<form method="get" action="/bandeja" class="month-pick">
+  <label for="mes" class="muted">Mostrando</label>
+  <select id="mes" name="mes" onchange="this.form.submit()">
+    <% months.forEach(function (m) { %>
+      <option value="<%= m.m %>" <%= m.m === month ? 'selected' : '' %>><%= m.label %><%= m.m === currentMonth ? ' (este mes)' : '' %> · <%= m.n %></option>
+    <% }) %>
+    <option value="todos" <%= month === 'todos' ? 'selected' : '' %>>Todos los meses · <%= pendingTotal %></option>
+  </select>
+  <noscript><button class="btn btn-ghost btn-sm" type="submit">Ver</button></noscript>
+</form>
+
 <% if (!items.length) { %>
   <section class="card">
-    <p class="muted">No hay movimientos esperando revisión. </p>
+    <p class="muted"><%= month === 'todos' ? 'No hay movimientos esperando revisión.' : 'No hay movimientos de ' + (curMonth ? curMonth.label.toLowerCase() : 'este mes') + ' esperando revisión.' %></p>
+    <% if (month !== 'todos' && others > 0) { %>
+      <p class="muted">Tienes <strong><%= others %></strong> de otros meses: <a href="/bandeja?mes=todos">ver todos</a><% months.filter(function (m) { return m.n > 0 && m.m !== month; }).slice(0, 3).forEach(function (m) { %> · <a href="/bandeja?mes=<%= m.m %>"><%= m.label %> (<%= m.n %>)</a><% }) %></p>
+    <% } %>
   </section>
+<% } else if (month !== 'todos' && others > 0) { %>
+  <p class="muted month-note">También tienes <strong><%= others %></strong> de otros meses por revisar · <a href="/bandeja?mes=todos">ver todos</a></p>
 <% } %>
 
 <% const senderName = function (v) { const m = /^\s*"?([^"<]+?)"?\s*</.exec(v || ''); return m ? m[1].trim() : String(v || '').replace(/^.*@/, ''); }; %>
@@ -229,6 +247,12 @@
   };
   const readyCount = items.filter(ready).length;
 %>
+<% if (items.length > 1) { %>
+<div class="bulk-head">
+  <span class="muted"><%= items.length %> por revisar<%= readyCount ? ' · ' + readyCount + ' listas para aceptar' : '' %></span>
+  <% if (readyCount) { %><button type="button" class="link bulk-all-btn" id="bulk-all">Seleccionar las listas</button><% } %>
+</div>
+<% } %>
 <% items.forEach(function (p) { %>
   <section class="proposal">
     <div class="proposal-head">
@@ -251,6 +275,7 @@
     <% if (items.length > 1 && !ready(p) && p.status === 'propuesto') { %><p><span class="badge badge-warning">Falta elegir <%= p.kind === 'ingreso' ? 'a dónde entró' : 'de dónde salió' %></span></p><% } %>
     <form method="post" action="/bandeja/<%= p.id %>/aceptar" class="stack proposal-form" data-kind="<%= p.kind %>">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <input type="hidden" name="mes" value="<%= month %>">
       <div class="field-row">
         <div class="field">
           <label>Tipo</label>
@@ -311,6 +336,7 @@
     </form>
     <form method="post" action="/bandeja/<%= p.id %>/descartar" onsubmit="return confirm('¿Descartar esta propuesta? No afectará tus saldos.');">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <input type="hidden" name="mes" value="<%= month %>">
       <button class="btn btn-danger btn-block" type="submit">Descartar</button>
     </form>
     <% if (p.email_sender) { %>
@@ -318,6 +344,7 @@
       <summary class="link">Ignorar correos como este</summary>
       <form method="post" action="/bandeja/<%= p.id %>/ignorar" class="stack mt-1">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <input type="hidden" name="mes" value="<%= month %>">
         <div class="field">
           <label>Ignorar los correos que digan</label>
           <input name="pattern" required minlength="4" maxlength="80" value="<%= p.hint || (p.status === 'sin_procesar' ? '' : p.description) %>" placeholder="Ej. factura programada">
@@ -331,15 +358,16 @@
   </section>
 <% }) %>
 <% if (items.length > 1) { %>
-<form method="post" action="/bandeja/masivo" id="bulk-form" class="card bulk-bar">
+<!-- Barra de acciones: solo aparece cuando hay propuestas seleccionadas -->
+<form method="post" action="/bandeja/masivo" id="bulk-form" class="bulk-bar" hidden>
   <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-  <label class="check bulk-all"><input type="checkbox" id="bulk-all"> <span>Seleccionar todas las listas (<%= readyCount %>)</span></label>
-  <span class="muted bulk-count" id="bulk-count" aria-live="polite">Ninguna seleccionada</span>
+      <input type="hidden" name="mes" value="<%= month %>">
+  <button type="button" class="bulk-close" id="bulk-clear" aria-label="Quitar la selección"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+  <span class="bulk-count" id="bulk-count" aria-live="polite"></span>
   <div class="bulk-actions">
-    <button class="btn btn-primary btn-sm" type="submit" name="accion" value="aceptar" id="bulk-accept" disabled>Aceptar seleccionadas</button>
-    <button class="btn btn-ghost btn-sm" type="submit" name="accion" value="descartar" id="bulk-discard" disabled data-confirm="¿Descartar las propuestas seleccionadas? No afectan tus saldos.">Descartar</button>
+    <button class="btn btn-ghost btn-sm" type="submit" name="accion" value="descartar" id="bulk-discard" data-confirm="¿Descartar las propuestas seleccionadas? No afectan tus saldos.">Descartar</button>
+    <button class="btn btn-primary btn-sm" type="submit" name="accion" value="aceptar" id="bulk-accept">Aceptar</button>
   </div>
-  <small class="muted">Se aceptan tal como las propuso la app (valor, fecha, categoría y cuenta o tarjeta). Las que no tienen cuenta elegida se quedan para completarlas a mano.</small>
 </form>
 <% } %>
 

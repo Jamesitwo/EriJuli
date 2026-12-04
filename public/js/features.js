@@ -282,28 +282,35 @@
   if (isNew && sel && sel.value && type.value === 'fijo') apply(); // llegó desde "Registrar pago" en Gastos fijos
 })();
 
-// Bandeja: seleccionar varias propuestas y aceptarlas o descartarlas de una vez
+// Bandeja: seleccionar varias propuestas y aceptarlas o descartarlas de una vez.
+// La barra de acciones solo aparece (arriba) cuando hay algo seleccionado.
 (() => {
   const form = document.getElementById('bulk-form');
   if (!form) return;
-  const all = document.getElementById('bulk-all');
+  const allBtn = document.getElementById('bulk-all');
   const picks = [...document.querySelectorAll('.bulk-pick')];
   const count = document.getElementById('bulk-count');
   const accept = document.getElementById('bulk-accept');
-  const discard = document.getElementById('bulk-discard');
+  const readyPicks = picks.filter((c) => c.dataset.ready === '1');
   const update = () => {
     const sel = picks.filter((c) => c.checked);
     const notReady = sel.filter((c) => c.dataset.ready !== '1').length;
-    count.textContent = sel.length
-      ? `${sel.length} seleccionada${sel.length === 1 ? '' : 's'}${notReady ? ` · ${notReady} sin cuenta (se quedarán en la Bandeja)` : ''}`
-      : 'Ninguna seleccionada';
-    accept.disabled = discard.disabled = !sel.length;
-    accept.textContent = sel.length ? `Aceptar ${sel.length}` : 'Aceptar seleccionadas';
-    const readyPicks = picks.filter((c) => c.dataset.ready === '1');
-    all.checked = readyPicks.length > 0 && readyPicks.every((c) => c.checked);
+    form.hidden = sel.length === 0;
+    document.body.classList.toggle('has-bulk', sel.length > 0);
+    count.textContent = `${sel.length} seleccionada${sel.length === 1 ? '' : 's'}${notReady ? ` · ${notReady} sin cuenta` : ''}`;
+    accept.textContent = `Aceptar ${sel.length}`;
+    if (allBtn) {
+      const allOn = readyPicks.length > 0 && readyPicks.every((c) => c.checked);
+      allBtn.textContent = allOn ? 'Quitar la selección' : 'Seleccionar las listas';
+    }
     picks.forEach((c) => c.closest('.proposal')?.classList.toggle('is-picked', c.checked));
   };
-  all.addEventListener('change', () => { picks.forEach((c) => { if (c.dataset.ready === '1') c.checked = all.checked; }); update(); });
+  if (allBtn) allBtn.addEventListener('click', () => {
+    const allOn = readyPicks.every((c) => c.checked);
+    readyPicks.forEach((c) => { c.checked = !allOn; });
+    update();
+  });
+  document.getElementById('bulk-clear').addEventListener('click', () => { picks.forEach((c) => { c.checked = false; }); update(); });
   picks.forEach((c) => c.addEventListener('change', update));
   update();
 })();

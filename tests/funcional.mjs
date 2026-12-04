@@ -254,6 +254,23 @@ try {
     ok(!one('SELECT 1 FROM email_ignores WHERE id = ?', ig), 'Se puede quitar una frase ignorada');
     await get('/bandeja');
   }
+  { // La Bandeja muestra el mes actual; los demás se pueden elegir
+    const run7 = (sql, ...a) => { const d = new DatabaseSync(DB); try { return d.prepare(sql).run(...a); } finally { d.close(); } };
+    const mesActual = dates0().slice(0, 7);
+    const nuevo = run7(`INSERT INTO proposed_movements (user_id, status, kind, amount, date, description, container_from_id, email_sender) VALUES (?, 'propuesto', 'gasto', 111100, ?, 'Del mes actual', ?, 'b@b.co')`, U, dates0(), cuenta.id).lastInsertRowid;
+    const viejo = run7(`INSERT INTO proposed_movements (user_id, status, kind, amount, date, description, container_from_id, email_sender) VALUES (?, 'propuesto', 'gasto', 222200, '2026-10-15', 'De octubre', ?, 'b@b.co')`, U, cuenta.id).lastInsertRowid;
+    r = await get('/bandeja');
+    ok(r.text.includes('Del mes actual') && !r.text.includes('De octubre'), 'Por defecto solo se ven las del mes actual');
+    ok(/de otros meses por revisar/.test(r.text) && /value="2026-10"/.test(r.text) && /Octubre 2026 · 1/.test(r.text), 'Avisa que hay de otros meses y permite elegirlos');
+    r = await get('/bandeja?mes=2026-10'); ok(r.text.includes('De octubre') && !r.text.includes('Del mes actual'), 'Se puede ver otro mes');
+    r = await get('/bandeja?mes=todos'); ok(r.text.includes('De octubre') && r.text.includes('Del mes actual'), '"Todos los meses" muestra todo');
+    r = await post(`/bandeja/${viejo}/descartar`, { mes: '2026-10' });
+    ok(r.loc === '/bandeja?mes=2026-10', 'Al descartar vuelve al mismo mes', r.loc);
+    r = await get('/bandeja?mes=2026-10'); ok(/No hay movimientos de octubre 2026/.test(r.text), 'Mes sin pendientes muestra un mensaje claro');
+    r = await get('/bandeja?mes=xx'); ok(r.status === 200 && r.text.includes('Del mes actual'), 'Un mes inválido vuelve al mes actual');
+    run7('DELETE FROM proposed_movements WHERE id IN (?, ?)', nuevo, viejo);
+    await get('/bandeja');
+  }
   { // Aprobar varias propuestas a la vez
     const run6 = (sql, ...a) => { const d = new DatabaseSync(DB); try { return d.prepare(sql).run(...a); } finally { d.close(); } };
     const mk = (kind, amount, desc, from, to) => run6(`INSERT INTO proposed_movements (user_id, status, kind, amount, date, description, container_from_id, container_to_id, email_sender)

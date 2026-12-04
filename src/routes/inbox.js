@@ -9,14 +9,28 @@ const express = require('express');
 const { db } = require('../db');
 const { setFlash } = require('../middleware');
 const { parseAmount, formatMoney } = require('../utils/money');
-const { todayISO, formatDate } = require('../utils/dates');
+const { todayISO, formatDate, monthLabel } = require('../utils/dates');
 const { ensurePeriod } = require('../services/periods');
 const { log } = require('../services/audit');
 const { gmailStatus, listSenders, listIgnores, normText } = require('../services/gmail');
 
 const router = express.Router();
+// Vuelve a la Bandeja en el mismo mes que se estaba viendo
+const back = (req) => {
+  const m = String((req.body && req.body.mes) || '');
+  return m === 'todos' || /^\d{4}-\d{2}$/.test(m) ? `/bandeja?mes=${m}` : '/bandeja';
+};
 
 router.get('/bandeja', (req, res) => {
+  // Por defecto solo el mes actual; se pueden ver otros meses o todos (?mes=2026-11 | ?mes=todos)
+  const current = todayISO().slice(0, 7);
+  const month = req.query.mes === 'todos' ? 'todos' : (/^\d{4}-\d{2}$/.test(String(req.query.mes || '')) ? req.query.mes : current);
+  const months = db.prepare(`SELECT substr(date, 1, 7) AS m, COUNT(*) AS n FROM proposed_movements
+    WHERE user_id = ? AND status IN ('propuesto','sin_procesar') GROUP BY m ORDER BY m DESC`).all(req.user.id)
+    .map((r) => ({ ...r, label: monthLabel(Number(r.m.slice(0, 4)), Number(r.m.slice(5, 7)) - 1) }));
+  if (!months.some((m) => m.m === current)) months.unshift({ m: current, n: 0, label: monthLabel(Number(current.slice(0, 4)), Number(current.slice(5, 7)) - 1) });
+  if (month !== 'todos' && !months.some((m) => m.m === month)) months.push({ m: month, n: 0, label: monthLabel(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1) });
+  const pendingTotal = months.reduce((a, m) => a + m.n, 0);
   const items = db.prepare(`
     SELECT p.*, c.name AS category_name, s.name AS source_name, cf.name AS from_name, ct.name AS to_name
     FROM proposed_movements p
@@ -24,9 +38,9 @@ router.get('/bandeja', (req, res) => {
     LEFT JOIN income_sources s ON s.id = p.income_source_id
     LEFT JOIN containers cf ON cf.id = p.container_from_id
     LEFT JOIN containers ct ON ct.id = p.container_to_id
-    WHERE p.user_id = ? AND p.status IN ('propuesto','sin_procesar')
-    ORDER BY p.date DESC
-  `).all(req.user.id);
+    WHERE p.user_id = ? AND p.status IN ('propuesto','sin_procesar') ${month === 'todos' ? '' : "AND substr(p.date, 1, 7) = ?"}
+    ORDER BY p.date DESC, p.id DESC
+  `).all(...(month === 'todos' ? [req.user.id] : [req.user.id, month]));
 
   const rules = db.prepare('SELECT * FROM email_rules WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
 
@@ -42,6 +56,7 @@ router.get('/bandeja', (req, res) => {
     cards: db.prepare('SELECT * FROM credit_cards WHERE user_id = ? AND archived = 0 ORDER BY name').all(req.user.id),
     pushCount: db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?').get(req.user.id).n,
     ignores: listIgnores(req.user.id),
+    month, currentMonth: current, months, pendingTotal,
   });
 });
 
@@ -102,18 +117,18 @@ function acceptProposal(user, p, input = {}) {
 
 router.post('/bandeja/:id/aceptar', (req, res) => {
   const p = db.prepare('SELECT * FROM proposed_movements WHERE user_id = ? AND id = ?').get(req.user.id, req.params.id);
-  if (!p) return res.redirect('/bandeja');
+  if (!p) return res.redirect(back(req));
   const r = acceptProposal(req.user, p, req.body);
-  if (r.error) { setFlash(req, 'error', r.error); return res.redirect('/bandeja'); }
+  if (r.error) { setFlash(req, 'error', r.error); return res.redirect(back(req)); }
   setFlash(req, 'success', `Movimiento aceptado: ${formatMoney(r.amount, req.user.currency)}.`);
-  res.redirect('/bandeja');
+  res.redirect(back(req));
 });
 
 // Aprobar o descartar varias propuestas a la vez (con lo que propuso la app)
 router.post('/bandeja/masivo', (req, res) => {
   const ids = [].concat(req.body.ids || []).map(Number).filter(Boolean);
   const action = req.body.accion === 'descartar' ? 'descartar' : 'aceptar';
-  if (!ids.length) { setFlash(req, 'error', 'Selecciona al menos una propuesta.'); return res.redirect('/bandeja'); }
+  if (!ids.length) { setFlash(req, 'error', 'Selecciona al menos una propuesta.'); return res.redirect(back(req)); }
   let done = 0, total = 0;
   const skipped = [];
   for (const id of ids) {
@@ -136,16 +151,16 @@ router.post('/bandeja/masivo', (req, res) => {
       ? `${msg} ${skipped.length} quedaron en la Bandeja para completarlos a mano: ${skipped.slice(0, 3).join(' | ')}${skipped.length > 3 ? ' …' : ''}`
       : msg);
   }
-  res.redirect('/bandeja');
+  res.redirect(back(req));
 });
 
 router.post('/bandeja/:id/descartar', (req, res) => {
   const p = db.prepare('SELECT * FROM proposed_movements WHERE user_id = ? AND id = ?').get(req.user.id, req.params.id);
-  if (!p) return res.redirect('/bandeja');
+  if (!p) return res.redirect(back(req));
   db.prepare(`UPDATE proposed_movements SET status = 'descartado' WHERE id = ?`).run(p.id);
   log(req.user.id, 'proposed_movement', p.id, 'descartar', p.description);
   setFlash(req, 'success', 'Propuesta descartada. No afectó tus saldos.');
-  res.redirect('/bandeja');
+  res.redirect(back(req));
 });
 
 // Ignorar correos como este: guarda la frase y descarta las propuestas pendientes que la tengan
@@ -167,12 +182,12 @@ function addIgnore(req, pattern) {
 
 router.post('/bandeja/:id/ignorar', (req, res) => {
   const p = db.prepare('SELECT * FROM proposed_movements WHERE user_id = ? AND id = ?').get(req.user.id, req.params.id);
-  if (!p) return res.redirect('/bandeja');
+  if (!p) return res.redirect(back(req));
   const r = addIgnore(req, req.body.pattern);
-  if (r.error) { setFlash(req, 'error', r.error); return res.redirect('/bandeja'); }
+  if (r.error) { setFlash(req, 'error', r.error); return res.redirect(back(req)); }
   db.prepare(`UPDATE proposed_movements SET status = 'descartado' WHERE id = ? AND status IN ('propuesto','sin_procesar')`).run(p.id);
   setFlash(req, 'success', `Listo: los correos con "${r.clean}" se ignorarán de ahora en adelante.${r.discarded > 1 ? ` Se descartaron ${r.discarded} propuestas que ya estaban en la Bandeja.` : ''}`);
-  res.redirect('/bandeja');
+  res.redirect(back(req));
 });
 
 router.post('/bandeja/ignorados', (req, res) => {
