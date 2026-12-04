@@ -105,6 +105,13 @@ query = '';
 await auto.runCycle();
 ok(query === '', 'Con la revisión automática apagada no revisa');
 
+// ---------- Compra con tarjeta débito: sale de la cuenta asociada
+db.prepare("INSERT INTO debit_cards (user_id, container_id, name, last4) VALUES (?, ?, 'Débito Nequi', '3344')").run(u, ahorro);
+mails.m8 = [AN, 'Bancolombia: Compraste $12,000.00 en EXITO COLOMBIA con tu tarjeta debito *3344 el 18/11/2026 19:02.'];
+await gmail.syncUser(u, { days: 3 });
+const dm = P('Compra en EXITO%');
+ok(dm && dm.kind === 'gasto' && dm.container_from_id === ahorro && dm.card_id === null && /Tarjeta débito \*3344/.test(dm.reason), 'Compra con débito *3344 se propone desde su cuenta', JSON.stringify(dm));
+
 // ---------- Ver el correo dentro de la app
 ok(a && a.email_link === 'https://mail.google.com/mail/u/correo%40gmail.com/#all/m1', 'El enlace abre ese correo en la cuenta correcta de Gmail', a && a.email_link);
 ok(gmail.messageIdFromLink('https://mail.google.com/mail/u/0/#inbox/18c9a7f3b2e4d5a6') === '18c9a7f3b2e4d5a6', 'Reconoce enlaces viejos (#inbox)');

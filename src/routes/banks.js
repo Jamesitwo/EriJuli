@@ -67,6 +67,7 @@ router.get('/bancos/:id', (req, res) => {
   const all = containerBalances(req.user.id);
   res.render('banks/detail', {
     title: bank.name, bank, containers: balances, allContainers: all,
+    debitCards: require('../services/debitCards').listDebitCards(req.user.id).filter((d) => balances.some((c) => c.id === d.container_id)),
     total: balances.reduce((a, c) => a + c.balance, 0), formatMoney,
   });
 });

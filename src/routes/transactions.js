@@ -11,6 +11,7 @@ const { listCards, cardById } = require('../services/cards');
 const { parseSplits, saveSplits, splitsFor } = require('../services/splits');
 const attachments = require('../services/attachments');
 const { categoryProgress } = require('../services/limits');
+const { listDebitCards, resolveDebit } = require('../services/debitCards');
 const { scanDataUrl } = require('../services/receiptScan');
 
 const router = express.Router();
@@ -23,7 +24,7 @@ function fixedOptions(user, currentId = null) {
   if (!user) return [];
   const period = ensurePeriod(user);
   return db.prepare(`
-    SELECT fi.id, fi.description, fi.amount, fi.due_date, fi.status, fi.period_id, fe.category_id, fe.container_id, fe.card_id, fe.payment_method,
+    SELECT fi.id, fi.description, fi.amount, fi.due_date, fi.status, fi.period_id, fe.category_id, fe.container_id, fe.card_id, fe.debit_card_id, fe.payment_method,
       p.label AS period_label, (fi.period_id <> ?) AS other_period
     FROM fixed_instances fi
     LEFT JOIN fixed_expenses fe ON fe.id = fi.fixed_expense_id
@@ -36,6 +37,7 @@ function fixedOptions(user, currentId = null) {
 
 function formOptions(userId, user, currentFixedId = null) {
   return {
+    debitCards: listDebitCards(userId),
     fixedInstances: fixedOptions(user, currentFixedId),
     cards: listCards(userId),
     limits: user ? categoryProgress(user) : {},
@@ -63,10 +65,12 @@ router.get('/movimientos', (req, res) => {
   const movements = db.prepare(`
     SELECT t.*, COALESCE(cf.name, cc.name) AS from_name, ct.name AS to_name, c.name AS category_name, c.color AS category_color,
       s.name AS source_name, COALESCE(b.name, CASE WHEN cc.id IS NOT NULL THEN 'Tarjeta' END) AS from_bank, b2.name AS to_bank,
+      dc.name AS debit_name, dc.last4 AS debit_last4,
       (SELECT COUNT(*) FROM transaction_splits sp WHERE sp.transaction_id = t.id) AS split_count,
       (SELECT COUNT(*) FROM attachments a WHERE a.transaction_id = t.id) AS attachment_count
     FROM transactions t
     LEFT JOIN credit_cards cc ON cc.id = t.card_id
+    LEFT JOIN debit_cards dc ON dc.id = t.debit_card_id
     LEFT JOIN containers cf ON cf.id = t.container_from_id
     LEFT JOIN containers ct ON ct.id = t.container_to_id
     LEFT JOIN banks b ON b.id = cf.bank_id
@@ -99,9 +103,14 @@ function readMovement(req, fallbackKind, editing = null) {
   const amount = parseAmount(body.amount);
   if (amount <= 0) return { error: 'El valor debe ser mayor que cero.' };
   const fromRaw = String(body.container_from_id || '');
-  let card = null, from = null;
+  let card = null, from = null, debit = null;
   if (/^tarjeta:\d+$/.test(fromRaw)) card = cardById(req.user.id, fromRaw.split(':')[1]);
-  else if (fromRaw) from = db.prepare('SELECT * FROM containers WHERE user_id = ? AND id = ?').get(req.user.id, fromRaw);
+  else if (/^debito:\d+$/.test(fromRaw)) {
+    // Tarjeta débito: la plata sale de la cuenta a la que está asociada
+    const r = resolveDebit(req.user.id, fromRaw);
+    if (r.error) return { error: r.error };
+    debit = r.debit; from = r.container;
+  } else if (fromRaw) from = db.prepare('SELECT * FROM containers WHERE user_id = ? AND id = ?').get(req.user.id, fromRaw);
   const to = body.container_to_id ? db.prepare('SELECT * FROM containers WHERE user_id = ? AND id = ?').get(req.user.id, body.container_to_id) : null;
   if (kind === 'gasto' && !from && !card) return { error: 'Elige de qué cuenta, bolsillo o tarjeta salió el dinero.' };
   if (kind === 'transferencia' && card) return { error: 'Para pagar una tarjeta usa el botón "Registrar pago" en Tarjetas.' };
@@ -139,6 +148,7 @@ function readMovement(req, fallbackKind, editing = null) {
       container_from_id: kind === 'ingreso' || card ? null : from.id,
       container_to_id: kind === 'gasto' ? null : to.id,
       card_id: kind === 'gasto' && card ? card.id : null,
+      debit_card_id: kind !== 'ingreso' && debit ? debit.id : null,
       expense_type: kind === 'gasto' ? (['fijo', 'variable', 'extra'].includes(body.expense_type) ? body.expense_type : 'variable') : 'variable',
       fixed_instance_id: fixedInstance ? fixedInstance.id : null,
       fixed_description: fixedInstance ? fixedInstance.description : '',
@@ -175,10 +185,10 @@ router.post('/movimientos', (req, res) => {
   const label = data.kind === 'ingreso' ? 'Ingreso' : data.kind === 'gasto' ? 'Gasto' : 'Movimiento';
   const id = db.tx(() => {
     const info = db.prepare(`INSERT INTO transactions
-      (user_id, kind, amount, date, description, category_id, income_source_id, container_from_id, container_to_id, card_id, expense_type, fixed_instance_id, period_id, origin, notes, email_link)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`)
+      (user_id, kind, amount, date, description, category_id, income_source_id, container_from_id, container_to_id, card_id, debit_card_id, expense_type, fixed_instance_id, period_id, origin, notes, email_link)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`)
       .run(req.user.id, data.kind, data.amount, data.date, data.description || data.fixed_description || label,
-        data.category_id, data.income_source_id, data.container_from_id, data.container_to_id, data.card_id,
+        data.category_id, data.income_source_id, data.container_from_id, data.container_to_id, data.card_id, data.debit_card_id,
         data.expense_type, data.fixed_instance_id, period.id, data.notes, String(req.body.email_link || '').trim());
     if (data.parts.length) saveSplits(info.lastInsertRowid, data.parts);
     if (data.fixed_instance_id) markFixedPaid(data.fixed_instance_id, info.lastInsertRowid, data.date, data.amount);
@@ -218,10 +228,10 @@ router.post('/movimientos/:id', (req, res) => {
   const period = ensurePeriod(req.user, data.date);
   db.tx(() => {
     db.prepare(`UPDATE transactions SET kind = ?, amount = ?, date = ?, description = ?, category_id = ?, income_source_id = ?,
-      container_from_id = ?, container_to_id = ?, card_id = ?, expense_type = ?, fixed_instance_id = ?, period_id = ?, notes = ?, updated_at = datetime('now')
+      container_from_id = ?, container_to_id = ?, card_id = ?, debit_card_id = ?, expense_type = ?, fixed_instance_id = ?, period_id = ?, notes = ?, updated_at = datetime('now')
       WHERE id = ?`)
       .run(data.kind, data.amount, data.date, data.description, data.category_id, data.income_source_id,
-        data.container_from_id, data.container_to_id, data.card_id, data.expense_type, data.fixed_instance_id, period.id, data.notes, tx.id);
+        data.container_from_id, data.container_to_id, data.card_id, data.debit_card_id, data.expense_type, data.fixed_instance_id, period.id, data.notes, tx.id);
     saveSplits(tx.id, data.parts);
     // Si cambió el gasto fijo (o dejó de ser fijo), el anterior vuelve a quedar pendiente
     if (tx.fixed_instance_id && tx.fixed_instance_id !== data.fixed_instance_id) releaseFixed(tx.fixed_instance_id);

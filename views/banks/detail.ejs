@@ -13,6 +13,27 @@
       <strong><%= formatMoney(c.balance, currency) %></strong>
     </div>
     <% if (c.purpose) { %><p class="muted"><%= c.purpose %></p><% } %>
+    <% const mine = debitCards.filter(function (d) { return d.container_id === c.id; }); %>
+    <% if (mine.length) { %>
+      <div class="debit-tags">
+        <% mine.forEach(function (d) { %><span class="badge"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-card"/></svg> <%= /d[eé]bito/i.test(d.name) ? d.name : 'Débito ' + d.name %><%= d.last4 ? ' •••• ' + d.last4 : '' %></span><% }) %>
+      </div>
+    <% } %>
+    <% if (!isCash && c.kind === 'cuenta') { %>
+      <details class="mt-1">
+        <summary class="link">Asociar tarjeta débito a esta cuenta</summary>
+        <form method="post" action="/tarjetas-debito" class="stack mt-1">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <input type="hidden" name="container_id" value="<%= c.id %>">
+          <input type="hidden" name="back" value="/bancos/<%= bank.id %>">
+          <div class="field-row">
+            <div class="field"><label>Nombre</label><input name="name" required value="Débito <%= bank.name %>"></div>
+            <div class="field"><label>Últimos 4 dígitos</label><input name="last4" inputmode="numeric" maxlength="4" placeholder="1234"></div>
+          </div>
+          <button class="btn btn-primary btn-sm" type="submit">Asociar tarjeta débito</button>
+        </form>
+      </details>
+    <% } %>
     <details>
       <summary class="link">Editar</summary>
       <form method="post" action="/bolsillos/<%= c.id %>/editar" class="stack mt-1">

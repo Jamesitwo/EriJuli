@@ -487,6 +487,46 @@ try {
     for (const d of ['Netflix', 'Gym auto']) { const f = one('SELECT id FROM fixed_expenses WHERE description = ?', d); if (f) { run3('DELETE FROM transactions WHERE fixed_instance_id IN (SELECT id FROM fixed_instances WHERE fixed_expense_id = ?)', f.id); run3('DELETE FROM fixed_instances WHERE fixed_expense_id = ?', f.id); run3('DELETE FROM fixed_expenses WHERE id = ?', f.id); } }
   }
 
+  // ----- Tarjetas débito asociadas a una cuenta
+  { const run4 = (sql, ...a) => { const d = new DatabaseSync(DB); try { return d.prepare(sql).run(...a); } finally { d.close(); } };
+    r = await get('/tarjetas'); ok(/Tarjetas débito/.test(r.text) && /Agregar tarjeta débito/.test(r.text), 'Tarjetas muestra la sección de débito');
+    await step('Asociar tarjeta débito a la cuenta', '/tarjetas-debito', { name: 'Débito Bancolombia', last4: '**5566', container_id: String(cuenta.id) });
+    const deb = one("SELECT * FROM debit_cards WHERE user_id = ? AND last4 = '5566'", U);
+    ok(deb && deb.container_id === cuenta.id && deb.name === 'Débito Bancolombia', 'Guarda la tarjeta débito con su cuenta', JSON.stringify(deb));
+    await get('/tarjetas');
+    r = await post('/tarjetas-debito', { name: 'Otra', last4: '5566', container_id: String(cuenta.id) }); ok(/^error/.test(await flashOf(r.loc)), 'No deja dos débito con los mismos 4 dígitos');
+    await get('/tarjetas');
+    r = await post('/tarjetas-debito', { name: 'Ajena', last4: '9999', container_id: '999999' }); ok(/^error/.test(await flashOf(r.loc)) && !one("SELECT 1 FROM debit_cards WHERE last4 = '9999'"), 'Solo se asocia a cuentas propias');
+    r = await get('/movimientos/nuevo'); ok(new RegExp('value="debito:' + deb.id + '"').test(r.text), 'La débito aparece en "De dónde salió"');
+    const c0 = bal(cuenta.id);
+    await step('Gasto con tarjeta débito', '/movimientos', { kind: 'gasto', amount: '20.000', date: dates0(), description: 'Almuerzo débito', expense_type: 'variable', container_from_id: 'debito:' + deb.id });
+    const dtx = one("SELECT * FROM transactions WHERE description = 'Almuerzo débito'");
+    ok(dtx && dtx.container_from_id === cuenta.id && dtx.debit_card_id === deb.id && dtx.card_id === null && bal(cuenta.id) === c0 - 2000000, 'El gasto con débito sale de la cuenta asociada', JSON.stringify(dtx));
+    r = await get(`/movimientos/${dtx.id}/editar`); ok(new RegExp('value="debito:' + deb.id + '"[^>]*selected').test(r.text), 'Al editar se ve que fue con la débito');
+    r = await get('/movimientos?q=Almuerzo'); ok(/débito •••• 5566/.test(r.text), 'La lista muestra que fue con débito');
+    await step('Retiro con débito al efectivo', '/movimientos', { kind: 'transferencia', amount: '10.000', date: dates0(), description: 'Retiro débito', container_from_id: 'debito:' + deb.id, container_to_id: String(billetera.id) });
+    const rtx = one("SELECT * FROM transactions WHERE description = 'Retiro débito'");
+    ok(rtx && rtx.container_from_id === cuenta.id && rtx.container_to_id === billetera.id && rtx.debit_card_id === deb.id, 'Retiro con débito: de la cuenta al efectivo');
+    await get('/gastos-fijos');
+    await step('Fijo pagado con débito', '/gastos-fijos', { description: 'Spotify', amount: '16.900', due_day: '20', frequency: 'mensual', container_id: 'debito:' + deb.id });
+    const sp = one("SELECT * FROM fixed_expenses WHERE description = 'Spotify'");
+    ok(sp && sp.debit_card_id === deb.id && sp.container_id === cuenta.id && sp.card_id === null, 'Un gasto fijo puede salir de la débito (de su cuenta)');
+    r = await get('/gastos-fijos'); ok(new RegExp('value="debito:' + deb.id + '" selected').test(r.text), 'Gastos fijos muestra la débito elegida');
+    const spi = one('SELECT * FROM fixed_instances WHERE fixed_expense_id = ? ORDER BY id DESC', sp.id);
+    if (spi) { await step('Pagar fijo con débito', `/gastos-fijos/instancia/${spi.id}/pagar`, { container_id: 'debito:' + deb.id, date: dates0() });
+      const spt = one('SELECT * FROM transactions WHERE fixed_instance_id = ?', spi.id);
+      ok(spt && spt.debit_card_id === deb.id && spt.container_from_id === cuenta.id, 'El pago del fijo queda con la débito y su cuenta'); }
+    r = await get(`/bancos/${bank.id}`); ok(/Débito Débito Bancolombia •••• 5566|Débito Bancolombia •••• 5566/.test(r.text), 'La cuenta muestra sus tarjetas débito');
+    await step('Cambiar la débito de cuenta', `/tarjetas-debito/${deb.id}/editar`, { name: 'Débito Bancolombia', last4: '5566', container_id: String(moto.id) });
+    ok(one('SELECT container_id c FROM debit_cards WHERE id = ?', deb.id).c === moto.id && one('SELECT container_from_id c FROM transactions WHERE id = ?', dtx.id).c === cuenta.id, 'Cambiar de cuenta no mueve los gastos anteriores');
+    await step('Quitar tarjeta débito', `/tarjetas-debito/${deb.id}/eliminar`, {});
+    ok(one('SELECT archived a FROM debit_cards WHERE id = ?', deb.id).a === 1 && one('SELECT debit_card_id d FROM fixed_expenses WHERE id = ?', sp.id).d === null, 'Con movimientos se archiva (y se conservan)');
+    r = await get('/movimientos/nuevo'); ok(!new RegExp('value="debito:' + deb.id + '"').test(r.text), 'Una débito archivada ya no se ofrece');
+    // limpiar
+    run4("DELETE FROM transactions WHERE description IN ('Almuerzo débito', 'Retiro débito') OR fixed_instance_id IN (SELECT id FROM fixed_instances WHERE fixed_expense_id = ?)", sp.id);
+    run4('DELETE FROM fixed_instances WHERE fixed_expense_id = ?', sp.id); run4('DELETE FROM fixed_expenses WHERE id = ?', sp.id);
+  }
+
   // ----- Rendimiento: lista por páginas y compresión
   { const run2 = (sql, ...a) => { const d = new DatabaseSync(DB); try { return d.prepare(sql).run(...a); } finally { d.close(); } };
     const d = new DatabaseSync(DB); d.exec('BEGIN');

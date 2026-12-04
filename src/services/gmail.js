@@ -269,7 +269,13 @@ function matchAccount(userId, parsed, from) {
   const out = {};
   if (parsed.last4) {
     out.card = db.prepare(`SELECT * FROM credit_cards WHERE user_id = ? AND last4 = ? AND archived = 0`).get(userId, parsed.last4) || null;
-    if (!out.card) out.container = db.prepare(`SELECT * FROM containers WHERE user_id = ? AND last4 = ? AND archived = 0`).get(userId, parsed.last4) || null;
+    if (!out.card) {
+      // Tarjeta débito: la compra sale de la cuenta a la que está asociada
+      out.debit = db.prepare(`SELECT d.* FROM debit_cards d JOIN containers c ON c.id = d.container_id
+        WHERE d.user_id = ? AND d.last4 = ? AND d.archived = 0 AND c.archived = 0`).get(userId, parsed.last4) || null;
+      if (out.debit) out.container = db.prepare('SELECT * FROM containers WHERE id = ?').get(out.debit.container_id) || null;
+    }
+    if (!out.card && !out.container) out.container = db.prepare(`SELECT * FROM containers WHERE user_id = ? AND last4 = ? AND archived = 0`).get(userId, parsed.last4) || null;
     out.byLast4 = Boolean(out.card || out.container);
   }
   if (!out.card && !out.container) {
@@ -329,7 +335,7 @@ async function syncUser(userId, opts = {}) {
 
     const notes = [];
     if (parsed && parsed.time) notes.push(`Hora: ${parsed.time}`);
-    if (parsed && parsed.last4) notes.push(`Cuenta *${parsed.last4}${m.byLast4 ? '' : ' (no la reconocí: agrégale los 4 dígitos a tu cuenta o tarjeta)'}`);
+    if (parsed && parsed.last4) notes.push(m.debit ? `Tarjeta débito *${parsed.last4} (${m.debit.name})` : `Cuenta *${parsed.last4}${m.byLast4 ? '' : ' (no la reconocí: agrégale los 4 dígitos a tu cuenta o tarjeta)'}`);
     if (parsed && parsed.noCategory && !(rule && rule.category_id)) notes.push('Pago por QR sin comercio: elige la categoría.');
 
     const status = parsed ? 'propuesto' : 'sin_procesar';

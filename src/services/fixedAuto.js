@@ -10,14 +10,14 @@ const { ensurePeriod } = require('./periods');
 const { formatMoney } = require('../utils/money');
 
 /** Crea el movimiento del pago y deja el gasto fijo como pagado. Con tarjeta: compra en la tarjeta (no saca de cuentas). */
-function payInstance(user, inst, { container_id = null, card_id = null, date, notes = '', origin = 'manual' }) {
+function payInstance(user, inst, { container_id = null, card_id = null, debit_card_id = null, date, notes = '', origin = 'manual' }) {
   const fe = db.prepare('SELECT * FROM fixed_expenses WHERE id = ?').get(inst.fixed_expense_id) || {};
   const period = ensurePeriod(user, date);
   return db.tx(() => {
-    const info = db.prepare(`INSERT INTO transactions (user_id, kind, amount, date, description, category_id, container_from_id, card_id,
+    const info = db.prepare(`INSERT INTO transactions (user_id, kind, amount, date, description, category_id, container_from_id, card_id, debit_card_id,
       expense_type, fixed_instance_id, period_id, origin, notes)
-      VALUES (?, 'gasto', ?, ?, ?, ?, ?, ?, 'fijo', ?, ?, ?, ?)`)
-      .run(user.id, inst.amount, date, inst.description, fe.category_id || null, card_id ? null : container_id, card_id || null,
+      VALUES (?, 'gasto', ?, ?, ?, ?, ?, ?, ?, 'fijo', ?, ?, ?, ?)`)
+      .run(user.id, inst.amount, date, inst.description, fe.category_id || null, card_id ? null : container_id, card_id || null, card_id ? null : (debit_card_id || null),
         inst.id, period.id, origin, notes);
     db.prepare(`UPDATE fixed_instances SET status = 'pagado', paid_date = ?, transaction_id = ? WHERE id = ?`).run(date, info.lastInsertRowid, inst.id);
     return info.lastInsertRowid;
@@ -30,7 +30,7 @@ function runForUser(user) {
     const today = todayISO();
     ensurePeriod(user); // asegura los pendientes del periodo actual
     const due = db.prepare(`
-      SELECT fi.*, fe.card_id, fe.container_id
+      SELECT fi.*, fe.card_id, fe.container_id, fe.debit_card_id
       FROM fixed_instances fi
       JOIN fixed_expenses fe ON fe.id = fi.fixed_expense_id
       LEFT JOIN credit_cards k ON k.id = fe.card_id
@@ -42,7 +42,7 @@ function runForUser(user) {
       ORDER BY fi.due_date`).all(user.id, today);
     const done = [];
     for (const inst of due) {
-      const id = payInstance(user, inst, { container_id: inst.container_id, card_id: inst.card_id, date: inst.due_date, notes: 'Cobro automático', origin: 'automatico' });
+      const id = payInstance(user, inst, { container_id: inst.container_id, card_id: inst.card_id, debit_card_id: inst.debit_card_id, date: inst.due_date, notes: 'Cobro automático', origin: 'automatico' });
       require('./audit').log(user.id, 'fixed_instance', inst.id, 'cobro automático', `${inst.description} · ${formatMoney(inst.amount, user.currency)}`);
       done.push({ ...inst, transaction_id: id });
     }

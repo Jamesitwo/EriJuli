@@ -8,14 +8,17 @@ const { ensurePeriod } = require('../services/periods');
 const { containerBalances } = require('../services/balances');
 const { listCards, cardById, cardStatus } = require('../services/cards');
 const { log } = require('../services/audit');
+const { listDebitCards, debitCardById } = require('../services/debitCards');
 
 const router = express.Router();
 const day = (v, d) => Math.min(Math.max(1, Number(v) || d), 31);
 
 router.get('/tarjetas', (req, res) => {
   res.render('cards/index', {
-    title: 'Tarjetas de crédito',
+    title: 'Tarjetas',
     cards: listCards(req.user.id),
+    debitCards: listDebitCards(req.user.id),
+    accounts: containerBalances(req.user.id),
     banks: db.prepare('SELECT * FROM banks WHERE user_id = ? ORDER BY name').all(req.user.id),
     formatMoney,
   });
@@ -92,6 +95,52 @@ router.post('/tarjetas/:id/eliminar', (req, res) => {
   }
   log(req.user.id, 'credit_card', card.id, 'eliminar', card.name);
   res.redirect('/tarjetas');
+});
+
+// ---------- Tarjetas débito (asociadas a una cuenta) ----------
+const last4Of = (v) => String(v || '').replace(/\D/g, '').slice(-4);
+const back = (req) => (String(req.body.back || '').startsWith('/') ? req.body.back : '/tarjetas#debito');
+
+router.post('/tarjetas-debito', (req, res) => {
+  const container = db.prepare('SELECT * FROM containers WHERE user_id = ? AND id = ? AND archived = 0').get(req.user.id, req.body.container_id);
+  if (!container) { setFlash(req, 'error', 'Elige la cuenta de la que saca la plata esta tarjeta débito.'); return res.redirect(back(req)); }
+  const last4 = last4Of(req.body.last4);
+  const name = String(req.body.name || '').trim() || 'Débito';
+  if (last4 && db.prepare('SELECT 1 FROM debit_cards WHERE user_id = ? AND last4 = ? AND archived = 0').get(req.user.id, last4)) {
+    setFlash(req, 'error', `Ya tienes una tarjeta débito terminada en ${last4}.`); return res.redirect(back(req));
+  }
+  const info = db.prepare('INSERT INTO debit_cards (user_id, container_id, name, last4) VALUES (?, ?, ?, ?)').run(req.user.id, container.id, name, last4);
+  log(req.user.id, 'debit_card', info.lastInsertRowid, 'crear', `${name}${last4 ? ' •••• ' + last4 : ''} → ${container.name}`);
+  setFlash(req, 'success', `Tarjeta débito "${name}" asociada a ${container.name}. Lo que pagues con ella saldrá de esa cuenta.`);
+  res.redirect(back(req));
+});
+
+router.post('/tarjetas-debito/:id/editar', (req, res) => {
+  const d = debitCardById(req.user.id, req.params.id);
+  if (!d) return res.redirect('/tarjetas#debito');
+  const container = db.prepare('SELECT * FROM containers WHERE user_id = ? AND id = ? AND archived = 0').get(req.user.id, req.body.container_id);
+  if (!container) { setFlash(req, 'error', 'Elige una cuenta válida.'); return res.redirect('/tarjetas#debito'); }
+  const last4 = last4Of(req.body.last4);
+  if (last4 && db.prepare('SELECT 1 FROM debit_cards WHERE user_id = ? AND last4 = ? AND archived = 0 AND id <> ?').get(req.user.id, last4, d.id)) {
+    setFlash(req, 'error', `Ya tienes otra tarjeta débito terminada en ${last4}.`); return res.redirect('/tarjetas#debito');
+  }
+  db.prepare('UPDATE debit_cards SET name = ?, last4 = ?, container_id = ? WHERE id = ?')
+    .run(String(req.body.name || '').trim() || d.name, last4, container.id, d.id);
+  log(req.user.id, 'debit_card', d.id, 'editar', `${req.body.name || d.name} → ${container.name}`);
+  setFlash(req, 'success', 'Tarjeta débito actualizada. Los movimientos anteriores se quedan en la cuenta donde se registraron.');
+  res.redirect('/tarjetas#debito');
+});
+
+router.post('/tarjetas-debito/:id/eliminar', (req, res) => {
+  const d = debitCardById(req.user.id, req.params.id);
+  if (!d) return res.redirect('/tarjetas#debito');
+  const used = db.prepare('SELECT COUNT(*) AS n FROM transactions WHERE debit_card_id = ?').get(d.id).n;
+  if (used) db.prepare('UPDATE debit_cards SET archived = 1 WHERE id = ?').run(d.id);
+  else db.prepare('DELETE FROM debit_cards WHERE id = ?').run(d.id);
+  db.prepare('UPDATE fixed_expenses SET debit_card_id = NULL WHERE debit_card_id = ?').run(d.id);
+  log(req.user.id, 'debit_card', d.id, 'eliminar', d.name);
+  setFlash(req, 'success', used ? `Tarjeta débito archivada (sus ${used} movimientos se conservan).` : 'Tarjeta débito eliminada.');
+  res.redirect('/tarjetas#debito');
 });
 
 module.exports = router;

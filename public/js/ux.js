@@ -160,6 +160,7 @@
         if (sub) $('.v', b).textContent = sub;
         if (o.dataset.kind === 'cuenta') b.classList.add('cuenta');
         if (o.dataset.kind === 'tarjeta') b.classList.add('tarjeta');
+        if (o.dataset.kind === 'debito') b.classList.add('debito');
         b.hidden = o.hidden;
         group.appendChild(b);
       });
@@ -225,7 +226,7 @@
       const after = bal - parse(amount.value);
       hint.className = 'ej-hint' + (after < 0 ? ' neg' : '');
       hint.textContent = parse(amount.value) > 0
-        ? (after < 0 ? `No alcanza: ${o.dataset.name || ''} quedaría en ${fmt(after)}` : `Saldo ${fmt(bal)} · quedarían ${fmt(after)}`)
+        ? (after < 0 ? `No alcanza: ${o.dataset.account || o.dataset.name || ''} quedaría en ${fmt(after)}` : `Saldo ${fmt(bal)} · quedarían ${fmt(after)}`)
         : `Saldo disponible ${fmt(bal)}`;
     }
     amount.addEventListener('input', update);

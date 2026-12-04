@@ -31,6 +31,19 @@ function migrate(db) {
   addColumn(db, 'fixed_expenses', 'auto_since', 'TEXT'); // desde qué fecha se registran solos (no toca cobros anteriores)
   addColumn(db, 'fixed_instances', 'auto_skip', 'INTEGER NOT NULL DEFAULT 0'); // la persona deshizo el cobro automático: no repetirlo
 
+  // --- Tarjetas débito: cada una saca la plata de una cuenta registrada en la app
+  db.exec(`CREATE TABLE IF NOT EXISTS debit_cards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    container_id INTEGER NOT NULL REFERENCES containers(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    last4 TEXT NOT NULL DEFAULT '',
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+  addColumn(db, 'transactions', 'debit_card_id', 'INTEGER REFERENCES debit_cards(id) ON DELETE SET NULL');
+  addColumn(db, 'fixed_expenses', 'debit_card_id', 'INTEGER REFERENCES debit_cards(id) ON DELETE SET NULL');
+
   // --- Revisión automática de Gmail (cada cuánto, y cómo le fue a la última)
   addColumn(db, 'gmail_connections', 'auto_minutes', 'INTEGER NOT NULL DEFAULT 30'); // 0 = solo manual
   addColumn(db, 'gmail_connections', 'last_sync_at', 'TEXT');

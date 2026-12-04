@@ -2,6 +2,11 @@
    const sourceOptions = function (selected) {
      let html = '';
      containers.forEach(function (c) { html += '<option value="' + c.id + '"' + (String(selected) === String(c.id) ? ' selected' : '') + '>' + esc(c.bank_name) + ' · ' + esc(c.name) + '</option>'; });
+     if (debitCards.length) {
+       html += '<optgroup label="Tarjetas débito">';
+       debitCards.forEach(function (d) { const v = 'debito:' + d.id; html += '<option value="' + v + '"' + (String(selected) === v ? ' selected' : '') + '>' + (/d[eé]bito/i.test(d.name) ? esc(d.name) : 'Débito · ' + esc(d.name)) + (d.last4 ? ' •••• ' + esc(d.last4) : '') + ' (sale de ' + esc(d.container_name) + ')</option>'; });
+       html += '</optgroup>';
+     }
      if (cards.length) {
        html += '<optgroup label="Tarjetas de crédito">';
        cards.forEach(function (k) { const v = 'tarjeta:' + k.id; html += '<option value="' + v + '"' + (String(selected) === v ? ' selected' : '') + '>Tarjeta · ' + esc(k.name) + (k.last4 ? ' •••• ' + esc(k.last4) : '') + '</option>'; });
@@ -44,7 +49,7 @@
             <small class="muted">
               Vence <%= dates.formatDate(fi.due_date) %>
               <% if (fi.category_name) { %> · <%= fi.category_name %><% } %>
-              <% if (fi.card_name) { %> · Tarjeta <%= fi.card_name %><% } else if (fi.payment_method) { %> · <%= fi.payment_method %><% } %>
+              <% if (fi.card_name) { %> · Tarjeta <%= fi.card_name %><% } else if (fi.debit_name) { %> · <%= /d[eé]bito/i.test(fi.debit_name) ? fi.debit_name : 'Débito ' + fi.debit_name %><%= fi.debit_last4 ? ' •••• ' + fi.debit_last4 : '' %><% } else if (fi.payment_method) { %> · <%= fi.payment_method %><% } %>
               <% if (fi.auto_pay && fi.status !== 'pagado') { %> · <span class="badge badge-correo">Cobro automático</span><% } %>
             </small>
           </div>
@@ -66,7 +71,7 @@
               <div class="field">
                 <label>Salió de</label>
                 <select name="container_id" required>
-                  <%- sourceOptions(fi.card_id ? 'tarjeta:' + fi.card_id : fi.container_id) %>
+                  <%- sourceOptions(fi.card_id ? 'tarjeta:' + fi.card_id : fi.debit_card_id ? 'debito:' + fi.debit_card_id : fi.container_id) %>
                 </select>
               </div>
               <div class="field">
@@ -93,7 +98,7 @@
         <summary>
           <span>
             <strong><%= f.description %></strong>
-            <small class="muted">día <%= f.due_day %> · <%= f.frequency %> · <%= f.category_name || 'Sin categoría' %> · <%= f.card_name ? 'Tarjeta ' + f.card_name : (f.container_name || 'Sin cuenta') %><% if (f.auto_pay) { %> · <span class="badge badge-correo">Cobro automático</span><% } %></small>
+            <small class="muted">día <%= f.due_day %> · <%= f.frequency %> · <%= f.category_name || 'Sin categoría' %> · <%= f.card_name ? 'Tarjeta ' + f.card_name : f.debit_name ? (/d[eé]bito/i.test(f.debit_name) ? f.debit_name : 'Débito ' + f.debit_name) + (f.debit_last4 ? ' •••• ' + f.debit_last4 : '') + ' (' + (f.container_name || '') + ')' : (f.container_name || 'Sin cuenta') %><% if (f.auto_pay) { %> · <span class="badge badge-correo">Cobro automático</span><% } %></small>
           </span>
           <span class="flex-between">
             <strong><%= formatMoney(f.amount, currency) %></strong>
@@ -130,7 +135,7 @@
               <label>Salen de</label>
               <select name="container_id">
                 <option value="">Elegir al pagar</option>
-                <%- sourceOptions(f.card_id ? 'tarjeta:' + f.card_id : f.container_id) %>
+                <%- sourceOptions(f.card_id ? 'tarjeta:' + f.card_id : f.debit_card_id ? 'debito:' + f.debit_card_id : f.container_id) %>
               </select>
             </div>
           </div>

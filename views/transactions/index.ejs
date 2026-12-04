@@ -129,6 +129,7 @@
           <small class="muted">
             <%= dates.formatDate(t.date) %>
             · <%= t.category_name || (t.kind === 'transferencia' ? (t.from_name || '') + ' → ' + (t.to_name || '') : 'Sin categoría') %>
+            <% if (t.debit_name) { %> · débito <%= t.debit_last4 ? '•••• ' + t.debit_last4 : t.debit_name %><% } %>
             <% if (t.expense_type === 'extra') { %> · <span class="badge badge-warning">extra</span><% } %>
             <% if (t.expense_type === 'fijo') { %> · <span class="badge">fijo</span><% } %>
             <% if (t.origin !== 'manual') { %> · <span class="badge"><%= ({ email: 'correo', import: 'importado', automatico: 'automático' })[t.origin] || t.origin %></span><% } %>

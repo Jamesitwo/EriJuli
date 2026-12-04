@@ -220,3 +220,11 @@ select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #field-fixed[hidden] { display: none !important; }
 #fixed_instance_id { text-overflow: ellipsis; }
 .fixed-item small .badge { display: inline-block; width: auto; white-space: nowrap; }
+
+/* Tarjetas débito */
+.debit-item > summary { display: flex; align-items: center; gap: var(--space-3); }
+.debit-item > summary > span:last-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.debit-chip { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--monte-soft); color: var(--monte); flex-shrink: 0; }
+.debit-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.debit-tags .badge { display: inline-flex; gap: 4px; align-items: center; }
+.ej-pick.debito { background: var(--surface); border-color: var(--line-strong); border-style: dashed; }

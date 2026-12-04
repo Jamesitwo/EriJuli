@@ -16,7 +16,7 @@
     <h2>Agrega tu primera tarjeta</h2>
     <p class="muted">Con la tarjeta registrada, las compras cuentan en tu presupuesto sin sacar plata de tus bolsillos, y la app te dice cuánto pagar y antes de qué fecha.</p>
   <% } %>
-  <details <%= cards.length ? '' : 'open' %> class="mt-1">
+  <details <%= cards.length || debitCards.length ? "" : "open" %> class="mt-1">
     <summary class="link">Agregar tarjeta de crédito</summary>
     <form method="post" action="/tarjetas" class="stack mt-1">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
@@ -40,5 +40,66 @@
       </div>
       <button class="btn btn-primary btn-block" type="submit">Guardar tarjeta</button>
     </form>
+  </details>
+</section>
+
+<!-- Tarjetas débito -->
+<section class="card" id="debito">
+  <div class="card-head"><h2>Tarjetas débito</h2></div>
+  <p class="muted">Una tarjeta débito no tiene saldo propio: lo que pagas con ella sale de la cuenta a la que está asociada. Así, al registrar un gasto (o al leer los correos del banco) la app sabe de qué cuenta salió.</p>
+  <% if (debitCards.length) { %>
+    <div class="stack mt-1">
+      <% debitCards.forEach(function (d) { const acc = accounts.find(function (a) { return a.id === d.container_id; }); %>
+        <details class="fixed-item debit-item">
+          <summary>
+            <span class="debit-chip" aria-hidden="true"><svg class="ic ic-sm"><use href="#i-card"/></svg></span>
+            <span>
+              <strong><%= d.name %><%= d.last4 ? ' •••• ' + d.last4 : '' %></strong>
+              <small class="muted">Saca de <%= d.bank_name %> · <%= d.container_name %><%= acc ? ' · saldo ' + formatMoney(acc.balance, currency) : '' %></small>
+            </span>
+          </summary>
+          <form method="post" action="/tarjetas-debito/<%= d.id %>/editar" class="stack mt-1">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <div class="field-row">
+              <div class="field"><label>Nombre</label><input name="name" value="<%= d.name %>" required></div>
+              <div class="field"><label>Últimos 4 dígitos</label><input name="last4" inputmode="numeric" maxlength="4" value="<%= d.last4 %>"></div>
+            </div>
+            <div class="field">
+              <label>Saca la plata de</label>
+              <select name="container_id" required>
+                <% accounts.forEach(function (a) { %><option value="<%= a.id %>" <%= a.id === d.container_id ? 'selected' : '' %>><%= a.bank_name %> · <%= a.name %></option><% }) %>
+              </select>
+            </div>
+            <button class="btn btn-primary btn-sm" type="submit">Guardar</button>
+          </form>
+          <form method="post" action="/tarjetas-debito/<%= d.id %>/eliminar" class="mt-1" onsubmit="return confirm('¿Quitar esta tarjeta débito? Los movimientos que ya hiciste con ella se conservan.');">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <button class="btn btn-ghost btn-sm btn-block" type="submit">Quitar tarjeta débito</button>
+          </form>
+        </details>
+      <% }) %>
+    </div>
+  <% } %>
+  <details class="mt-1" <%= debitCards.length ? '' : 'open' %>>
+    <summary class="link">Agregar tarjeta débito</summary>
+    <% if (!accounts.length) { %>
+      <p class="muted mt-1">Primero registra una cuenta en <a href="/bancos">Bancos y bolsillos</a>.</p>
+    <% } else { %>
+    <form method="post" action="/tarjetas-debito" class="stack mt-1">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <div class="field-row">
+        <div class="field"><label for="db-name">Nombre</label><input id="db-name" name="name" required placeholder="Ej. Débito Bancolombia"></div>
+        <div class="field"><label for="db-last4">Últimos 4 dígitos</label><input id="db-last4" name="last4" inputmode="numeric" maxlength="4" placeholder="1234"></div>
+      </div>
+      <div class="field">
+        <label for="db-cont">Saca la plata de</label>
+        <select id="db-cont" name="container_id" required>
+          <% accounts.filter(function (a) { return a.bank_kind !== 'efectivo'; }).forEach(function (a) { %><option value="<%= a.id %>"><%= a.bank_name %> · <%= a.name %> (<%= formatMoney(a.balance, currency) %>)</option><% }) %>
+        </select>
+        <small class="muted">Normalmente la cuenta principal del banco que te dio la tarjeta.</small>
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">Asociar tarjeta débito</button>
+    </form>
+    <% } %>
   </details>
 </section>

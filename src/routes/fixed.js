@@ -6,6 +6,7 @@ const { parseAmount, formatMoney } = require('../utils/money');
 const { todayISO, formatDate } = require('../utils/dates');
 const { ensurePeriod, listPeriods, periodById, periodPendingFixed, generateFixedInstances } = require('../services/periods');
 const { log } = require('../services/audit');
+const { listDebitCards, resolveDebit } = require('../services/debitCards');
 
 const router = express.Router();
 
@@ -14,11 +15,17 @@ function readSource(userId, value) {
   const v = String(value || '');
   if (v.startsWith('tarjeta:')) {
     const card = db.prepare('SELECT id FROM credit_cards WHERE user_id = ? AND id = ? AND archived = 0').get(userId, v.slice(8));
-    return { container_id: null, card_id: card ? card.id : null };
+    return { container_id: null, card_id: card ? card.id : null, debit_card_id: null };
+  }
+  if (v.startsWith('debito:')) {
+    // Tarjeta débito: sale de la cuenta asociada
+    const r = resolveDebit(userId, v);
+    return r && !r.error ? { container_id: r.container.id, card_id: null, debit_card_id: r.debit.id } : { container_id: null, card_id: null, debit_card_id: null };
   }
   const c = v ? db.prepare('SELECT id FROM containers WHERE user_id = ? AND id = ?').get(userId, v) : null;
-  return { container_id: c ? c.id : null, card_id: null };
+  return { container_id: c ? c.id : null, card_id: null, debit_card_id: null };
 }
+const sourceValue = (f) => (f.card_id ? 'tarjeta:' + f.card_id : f.debit_card_id ? 'debito:' + f.debit_card_id : f.container_id);
 
 router.get('/gastos-fijos', (req, res) => {
   const user = req.user;
@@ -26,20 +33,22 @@ router.get('/gastos-fijos', (req, res) => {
   const selected = req.query.periodo ? periodById(user, Number(req.query.periodo)) || period : period;
 
   const instances = db.prepare(`
-    SELECT fi.*, c.name AS category_name, ct.name AS container_name, fe.container_id, fe.card_id, fe.auto_pay, k.name AS card_name,
+    SELECT fi.*, c.name AS category_name, ct.name AS container_name, fe.container_id, fe.card_id, fe.debit_card_id, fe.auto_pay, k.name AS card_name, dc.name AS debit_name, dc.last4 AS debit_last4,
       t.card_id AS paid_card_id
     FROM fixed_instances fi
     LEFT JOIN fixed_expenses fe ON fe.id = fi.fixed_expense_id
     LEFT JOIN categories c ON c.id = fe.category_id
     LEFT JOIN containers ct ON ct.id = fe.container_id
     LEFT JOIN credit_cards k ON k.id = fe.card_id
+    LEFT JOIN debit_cards dc ON dc.id = fe.debit_card_id
     LEFT JOIN transactions t ON t.id = fi.transaction_id
     WHERE fi.user_id = ? AND fi.period_id = ? ORDER BY fi.status, fi.due_date
   `).all(user.id, selected.id);
 
   const templates = db.prepare(`
-    SELECT fe.*, c.name AS category_name, ct.name AS container_name, k.name AS card_name
+    SELECT fe.*, c.name AS category_name, ct.name AS container_name, k.name AS card_name, dc.name AS debit_name, dc.last4 AS debit_last4
     FROM fixed_expenses fe
+    LEFT JOIN debit_cards dc ON dc.id = fe.debit_card_id
     LEFT JOIN categories c ON c.id = fe.category_id
     LEFT JOIN containers ct ON ct.id = fe.container_id
     LEFT JOIN credit_cards k ON k.id = fe.card_id
@@ -56,6 +65,7 @@ router.get('/gastos-fijos', (req, res) => {
     containers: db.prepare(`SELECT c.*, b.name AS bank_name FROM containers c JOIN banks b ON b.id = c.bank_id
       WHERE c.user_id = ? AND c.archived = 0 ORDER BY b.name, c.name`).all(user.id),
     cards: db.prepare('SELECT * FROM credit_cards WHERE user_id = ? AND archived = 0 ORDER BY name').all(user.id),
+    debitCards: listDebitCards(user.id),
     formatMoney,
   });
 });
@@ -67,9 +77,9 @@ router.post('/gastos-fijos', (req, res) => {
   const src = readSource(req.user.id, req.body.container_id);
   const autoPay = req.body.auto_pay && (src.card_id || src.container_id) ? 1 : 0;
   if (req.body.auto_pay && !autoPay) { setFlash(req, 'error', 'Para el cobro automático elige de qué cuenta o tarjeta sale.'); return res.redirect('/gastos-fijos'); }
-  const info = db.prepare(`INSERT INTO fixed_expenses (user_id, description, amount, category_id, container_id, card_id, auto_pay, auto_since, due_day, frequency, payment_method)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(req.user.id, description, amount, req.body.category_id || null, src.container_id, src.card_id, autoPay, autoPay ? todayISO() : null,
+  const info = db.prepare(`INSERT INTO fixed_expenses (user_id, description, amount, category_id, container_id, card_id, debit_card_id, auto_pay, auto_since, due_day, frequency, payment_method)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(req.user.id, description, amount, req.body.category_id || null, src.container_id, src.card_id, src.debit_card_id, autoPay, autoPay ? todayISO() : null,
       Math.min(Math.max(1, Number(req.body.due_day) || 1), 31), req.body.frequency === 'quincenal' ? 'quincenal' : 'mensual',
       String(req.body.payment_method || '').trim());
   log(req.user.id, 'fixed_expense', info.lastInsertRowid, 'crear', `${description} · ${formatMoney(amount, req.user.currency)}`);
@@ -90,9 +100,9 @@ router.post('/gastos-fijos/:id/editar', (req, res) => {
   if (req.body.auto_pay && !autoPay) { setFlash(req, 'error', 'Para el cobro automático elige de qué cuenta o tarjeta sale.'); return res.redirect('/gastos-fijos'); }
   // Al activarlo, solo se registran solos los cobros desde hoy (los anteriores se marcan a mano)
   const autoSince = autoPay ? (f.auto_pay ? f.auto_since : todayISO()) : null;
-  db.prepare(`UPDATE fixed_expenses SET description = ?, amount = ?, category_id = ?, container_id = ?, card_id = ?, auto_pay = ?, auto_since = ?, due_day = ?, frequency = ?, payment_method = ?, active = ? WHERE id = ?`)
+  db.prepare(`UPDATE fixed_expenses SET description = ?, amount = ?, category_id = ?, container_id = ?, card_id = ?, debit_card_id = ?, auto_pay = ?, auto_since = ?, due_day = ?, frequency = ?, payment_method = ?, active = ? WHERE id = ?`)
     .run(String(req.body.description || f.description).trim(), parseAmount(req.body.amount) || f.amount,
-      req.body.category_id || null, src.container_id, src.card_id, autoPay, autoSince,
+      req.body.category_id || null, src.container_id, src.card_id, src.debit_card_id, autoPay, autoSince,
       Math.min(Math.max(1, Number(req.body.due_day) || f.due_day), 31),
       req.body.frequency === 'quincenal' ? 'quincenal' : 'mensual',
       String(req.body.payment_method || '').trim(), req.body.active ? 1 : 0, f.id);
@@ -119,7 +129,7 @@ router.post('/gastos-fijos/instancia/:id/pagar', (req, res) => {
   if (inst.status === 'pagado') { setFlash(req, 'error', 'Ese gasto ya estaba pagado.'); return res.redirect('/gastos-fijos'); }
 
   const fe = db.prepare('SELECT * FROM fixed_expenses WHERE id = ?').get(inst.fixed_expense_id);
-  const chosen = req.body.container_id || (fe && fe.card_id ? 'tarjeta:' + fe.card_id : fe && fe.container_id);
+  const chosen = req.body.container_id || (fe && sourceValue(fe));
   const src = readSource(req.user.id, chosen);
   if (!src.card_id && !src.container_id) { setFlash(req, 'error', 'Elige de qué cuenta, bolsillo o tarjeta salió el dinero.'); return res.redirect('/gastos-fijos'); }
   const date = req.body.date || todayISO();

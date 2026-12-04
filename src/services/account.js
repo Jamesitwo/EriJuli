@@ -32,13 +32,16 @@ function exportSheets(userId) {
   sheets.push({
     name: 'Movimientos',
     columns: ['ID', 'Fecha', 'Tipo', 'Descripción', 'Valor', 'Categoría', 'Fuente de ingreso', 'Salió de', 'Entró a', 'Tarjeta', 'Tipo de gasto', 'Origen', 'Notas', 'Creado'],
+    // "Tarjeta" muestra la de crédito o la débito con que se pagó
     money: [4],
-    rows: all(`SELECT t.*, c.name AS cat, s.name AS src, cf.name AS fname, bf.name AS fbank, ct.name AS tname, bt.name AS tbank, k.name AS card
+    rows: all(`SELECT t.*, c.name AS cat, s.name AS src, cf.name AS fname, bf.name AS fbank, ct.name AS tname, bt.name AS tbank,
+      COALESCE(k.name, CASE WHEN dc.id IS NOT NULL THEN dc.name || ' (débito)' END) AS card
       FROM transactions t
       LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN income_sources s ON s.id = t.income_source_id
       LEFT JOIN containers cf ON cf.id = t.container_from_id LEFT JOIN banks bf ON bf.id = cf.bank_id
       LEFT JOIN containers ct ON ct.id = t.container_to_id LEFT JOIN banks bt ON bt.id = ct.bank_id
       LEFT JOIN credit_cards k ON k.id = t.card_id
+      LEFT JOIN debit_cards dc ON dc.id = t.debit_card_id
       WHERE t.user_id = ? ORDER BY t.date, t.id`, userId)
       .map((t) => [t.id, t.date, KIND[t.kind] || t.kind, t.description, money(t.amount), t.cat || '', t.src || '',
         t.fname ? place(t.fbank, t.fname) : '', t.tname ? place(t.tbank, t.tname) : '', t.card || '', t.expense_type || '', t.origin || '', t.notes || '', t.created_at]),
@@ -65,6 +68,12 @@ function exportSheets(userId) {
     name: 'Tarjetas', columns: ['Nombre', 'Banco', 'Últimos 4', 'Cupo', 'Deuda inicial', 'Día de corte', 'Día de pago', 'Archivada'], money: [3, 4],
     rows: all(`SELECT k.*, b.name AS bank FROM credit_cards k LEFT JOIN banks b ON b.id = k.bank_id WHERE k.user_id = ? ORDER BY k.name`, userId)
       .map((k) => [k.name, k.bank || '', k.last4 || '', money(k.credit_limit), money(k.initial_debt), k.cut_day, k.due_day, k.archived ? 'Sí' : 'No']),
+  });
+
+  sheets.push({
+    name: 'Tarjetas débito', columns: ['Nombre', 'Últimos 4', 'Saca de', 'Archivada'],
+    rows: all(`SELECT d.*, c.name AS cont, b.name AS bank FROM debit_cards d JOIN containers c ON c.id = d.container_id JOIN banks b ON b.id = c.bank_id
+      WHERE d.user_id = ? ORDER BY d.name`, userId).map((d) => [d.name, d.last4 || '', `${d.bank} · ${d.cont}`, d.archived ? 'Sí' : 'No']),
   });
 
   sheets.push({
