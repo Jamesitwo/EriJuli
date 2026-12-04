@@ -30,40 +30,65 @@ function redirectUri(req) {
 
 function gmailStatus(userId) {
   const configured = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
-  const conn = userId ? getConnection(userId) : null;
+  const accounts = userId ? db.prepare(`SELECT id, email, auto_minutes, last_sync_at, last_sync_error, created_at
+    FROM gmail_connections WHERE user_id = ? ORDER BY id`).all(userId) : [];
+  const first = accounts[0] || null;
+  const last = accounts.map((a) => a.last_sync_at).filter(Boolean).sort().pop() || null;
+  const errored = accounts.filter((a) => a.last_sync_error);
   return {
     configured,
-    connected: Boolean(conn),
-    email: conn ? conn.email : '',
-    autoMinutes: conn ? Number(conn.auto_minutes) : 0,
-    lastSyncAt: conn ? conn.last_sync_at : null,
-    lastSyncError: conn ? conn.last_sync_error : '',
+    connected: accounts.length > 0,
+    accounts,
+    email: first ? first.email : '',
+    autoMinutes: first ? Number(first.auto_minutes) : 0,
+    lastSyncAt: last,
+    lastSyncError: errored.map((a) => (accounts.length > 1 ? `${a.email}: ` : '') + a.last_sync_error).join(' · '),
     message: !configured
       ? 'Gmail no está conectado. Puedes registrar movimientos a mano o importarlos por CSV mientras tanto.'
-      : conn
-        ? `Gmail conectado como ${conn.email}.`
-        : 'Credenciales de Google listas. Conecta tu cuenta de Gmail para leer los avisos de tu banco.',
+      : accounts.length === 1
+        ? `Gmail conectado como ${first.email}.`
+        : accounts.length > 1
+          ? `${accounts.length} cuentas de Gmail conectadas: ${accounts.map((a) => a.email).join(', ')}.`
+          : 'Credenciales de Google listas. Conecta tu cuenta de Gmail para leer los avisos de tu banco.',
     scopes: SCOPES,
   };
 }
 
-// ---------- conexión ----------
-function getConnection(userId) {
-  const row = db.prepare('SELECT * FROM gmail_connections WHERE user_id = ?').get(userId);
-  if (!row) return null;
-  return { ...row, access_token: decrypt(row.access_token), refresh_token: decrypt(row.refresh_token) };
+// ---------- conexión (una persona puede conectar varias cuentas de Gmail) ----------
+const decryptRow = (row) => (row ? { ...row, access_token: decrypt(row.access_token), refresh_token: decrypt(row.refresh_token) } : null);
+
+function listConnections(userId) {
+  return db.prepare('SELECT * FROM gmail_connections WHERE user_id = ? ORDER BY id').all(userId).map(decryptRow);
 }
 
+/** Una conexión concreta (por id) o la primera de la persona. */
+function getConnection(userId, connectionId = null) {
+  const row = connectionId
+    ? db.prepare('SELECT * FROM gmail_connections WHERE user_id = ? AND id = ?').get(userId, connectionId)
+    : db.prepare('SELECT * FROM gmail_connections WHERE user_id = ? ORDER BY id LIMIT 1').get(userId);
+  return decryptRow(row);
+}
+
+/** Guarda (o actualiza) la cuenta por su correo. Devuelve { id, isNew }. */
 function saveConnection(userId, data) {
-  db.prepare(`INSERT INTO gmail_connections (user_id, email, access_token, refresh_token, token_expiry)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET email = excluded.email, access_token = excluded.access_token,
-      refresh_token = excluded.refresh_token, token_expiry = excluded.token_expiry`)
-    .run(userId, data.email || '', encrypt(data.access_token || ''), encrypt(data.refresh_token || ''), Number(data.token_expiry) || 0);
+  const email = String(data.email || '').toLowerCase();
+  const existing = db.prepare('SELECT id FROM gmail_connections WHERE user_id = ? AND email = ?').get(userId, email);
+  if (existing) {
+    db.prepare('UPDATE gmail_connections SET access_token = ?, refresh_token = ?, token_expiry = ? WHERE id = ?')
+      .run(encrypt(data.access_token || ''), encrypt(data.refresh_token || ''), Number(data.token_expiry) || 0, existing.id);
+    return { id: existing.id, isNew: false };
+  }
+  // La cuenta nueva hereda la frecuencia de revisión que ya tenía la persona
+  const first = db.prepare('SELECT auto_minutes FROM gmail_connections WHERE user_id = ? ORDER BY id LIMIT 1').get(userId);
+  const info = db.prepare(`INSERT INTO gmail_connections (user_id, email, access_token, refresh_token, token_expiry, auto_minutes)
+    VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(userId, email, encrypt(data.access_token || ''), encrypt(data.refresh_token || ''), Number(data.token_expiry) || 0, first ? first.auto_minutes : 30);
+  return { id: info.lastInsertRowid, isNew: true };
 }
 
-function deleteConnection(userId) {
-  db.prepare('DELETE FROM gmail_connections WHERE user_id = ?').run(userId);
+function deleteConnection(userId, connectionId = null) {
+  if (connectionId) db.prepare('DELETE FROM gmail_connections WHERE user_id = ? AND id = ?').run(userId, connectionId);
+  else db.prepare('DELETE FROM gmail_connections WHERE user_id = ?').run(userId);
 }
 
 /** URL de autorización de Google (RC-01). */
@@ -74,7 +99,7 @@ function authUrl(req, state) {
     response_type: 'code',
     scope: SCOPES.join(' '),
     access_type: 'offline',
-    prompt: 'consent',
+    prompt: 'consent select_account', // deja elegir otra cuenta de Google
     state: state || '',
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
@@ -112,8 +137,8 @@ async function exchangeCode(req, code) {
 }
 
 /** Token vigente, refrescando si venció (RN-03: revocable en cualquier momento). */
-async function getAccessToken(userId) {
-  const conn = getConnection(userId);
+async function getAccessToken(userId, connectionId = null) {
+  const conn = getConnection(userId, connectionId);
   if (!conn) throw new Error('Gmail no está conectado.');
   if (conn.token_expiry - 60000 > Date.now() && conn.access_token) return conn.access_token;
   if (!conn.refresh_token) throw new Error('La sesión de Gmail venció. Vuelve a conectar.');
@@ -127,21 +152,18 @@ async function getAccessToken(userId) {
       grant_type: 'refresh_token',
     }),
   });
-  if (!res.ok) throw new Error('No se pudo renovar el acceso a Gmail. Vuelve a conectar.');
+  if (!res.ok) throw new Error(`No se pudo renovar el acceso a ${conn.email || 'Gmail'}. Vuelve a conectar esa cuenta.`);
   const data = await res.json();
-  saveConnection(userId, {
-    email: conn.email,
-    access_token: data.access_token,
-    refresh_token: conn.refresh_token || data.refresh_token,
-    token_expiry: Date.now() + (Number(data.expires_in || 3600) * 1000),
-  });
+  db.prepare('UPDATE gmail_connections SET access_token = ?, refresh_token = ?, token_expiry = ? WHERE id = ?')
+    .run(encrypt(data.access_token || ''), encrypt(conn.refresh_token || data.refresh_token || ''), Date.now() + (Number(data.expires_in || 3600) * 1000), conn.id);
   return data.access_token;
 }
 
 /** Revoca el acceso en Google y borra las credenciales locales (RC-15). */
-async function revoke(userId) {
-  const conn = getConnection(userId);
-  if (conn && conn.access_token) {
+async function revoke(userId, connectionId = null) {
+  const conns = connectionId ? [getConnection(userId, connectionId)].filter(Boolean) : listConnections(userId);
+  for (const conn of conns) {
+    if (!conn.access_token) continue;
     try {
       await fetch(REVOKE_URL, {
         method: 'POST',
@@ -150,7 +172,7 @@ async function revoke(userId) {
       });
     } catch (e) { /* mejor esfuerzo */ }
   }
-  deleteConnection(userId);
+  deleteConnection(userId, connectionId);
 }
 
 // ---------- lectura de correos ----------
@@ -161,10 +183,10 @@ function listSenders(userId) {
     WHERE es.user_id = ? AND es.active = 1 ORDER BY es.id DESC`).all(userId);
 }
 
-async function fetchBankEmails(userId, { days = 30, max = 50 } = {}) {
+async function fetchBankEmails(userId, { days = 30, max = 50, connectionId = null } = {}) {
   const senders = listSenders(userId).map((s) => s.sender);
   if (!senders.length) return { messages: [], senders: [] };
-  const token = await getAccessToken(userId);
+  const token = await getAccessToken(userId, connectionId);
   const query = `from:(${senders.join(' OR ')}) newer_than:${days}d`;
   const listRes = await fetch(`${GMAIL_API}/messages?q=${encodeURIComponent(query)}&maxResults=${max}`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -200,9 +222,14 @@ function messageIdFromLink(link) {
 }
 
 /** Enlace que abre ESE correo en Gmail, en la cuenta correcta aunque tengas varias abiertas. */
-function webLink(userId, messageId) {
-  const conn = db.prepare('SELECT email FROM gmail_connections WHERE user_id = ?').get(userId);
-  const who = conn && conn.email ? encodeURIComponent(conn.email) : '0';
+function webLink(userId, messageId, email = null) {
+  if (!email) {
+    const viaProcessed = db.prepare(`SELECT g.email FROM processed_emails p JOIN gmail_connections g ON g.id = p.connection_id
+      WHERE p.user_id = ? AND p.message_id = ?`).get(userId, messageId);
+    const conn = viaProcessed || db.prepare('SELECT email FROM gmail_connections WHERE user_id = ? ORDER BY id LIMIT 1').get(userId);
+    email = conn && conn.email;
+  }
+  const who = email ? encodeURIComponent(email) : '0';
   return `https://mail.google.com/mail/u/${who}/#all/${messageId}`;
 }
 
@@ -219,11 +246,18 @@ function decodePart(part) {
  * cada vez que la persona lo abre (RC-14: el cuerpo nunca queda en la base de datos).
  */
 async function getMessage(userId, messageId) {
-  const token = await getAccessToken(userId);
-  const r = await fetch(`${GMAIL_API}/messages/${encodeURIComponent(messageId)}?format=full`, { headers: { Authorization: `Bearer ${token}` } });
-  if (r.status === 404) throw new Error('Ese correo ya no existe en tu Gmail (quizás lo borraste).');
-  if (!r.ok) throw new Error(`No se pudo abrir el correo (${r.status}).`);
-  const msg = await r.json();
+  // Se busca en la cuenta de la que vino el correo; si no se sabe, se prueba en cada cuenta conectada
+  const known = db.prepare('SELECT connection_id FROM processed_emails WHERE user_id = ? AND message_id = ?').get(userId, messageId);
+  const conns = listConnections(userId).sort((a, b) => (b.id === (known && known.connection_id)) - (a.id === (known && known.connection_id)));
+  if (!conns.length) throw new Error('Conecta Gmail para ver el correo dentro de la app.');
+  let msg = null, lastStatus = 0, conn = null;
+  for (const c of conns) {
+    const token = await getAccessToken(userId, c.id);
+    const r = await fetch(`${GMAIL_API}/messages/${encodeURIComponent(messageId)}?format=full`, { headers: { Authorization: `Bearer ${token}` } });
+    if (r.ok) { msg = await r.json(); conn = c; break; }
+    lastStatus = r.status;
+  }
+  if (!msg) throw new Error(lastStatus === 404 ? 'Ese correo ya no existe en tu Gmail (quizás lo borraste).' : `No se pudo abrir el correo (${lastStatus}).`);
   const headers = Object.fromEntries((msg.payload?.headers || []).map((h) => [h.name.toLowerCase(), h.value]));
   let html = '', text = '';
   const attachments = [];
@@ -236,6 +270,7 @@ async function getMessage(userId, messageId) {
     (part.parts || []).forEach(walk);
   })(msg.payload);
   return {
+    account: conn.email,
     id: msg.id, from: headers.from || '', to: headers.to || '', subject: headers.subject || '(sin asunto)',
     date: headers.date || '', html, text: text || msg.snippet || '', attachments,
   };
@@ -302,7 +337,23 @@ function matchAccount(userId, parsed, from) {
  * Aplica reglas aprendidas (RC-09) y evita duplicados (RC-10).
  */
 async function syncUser(userId, opts = {}) {
-  const { messages, senders } = await fetchBankEmails(userId, opts);
+  // Todas las cuentas conectadas (o solo una, si se pide)
+  const conns = opts.connectionId ? [getConnection(userId, opts.connectionId)].filter(Boolean) : listConnections(userId);
+  const total = { leidos: 0, propuestos: 0, duplicados: 0, sinProcesar: 0, errores: [] };
+  for (const conn of conns) {
+    try {
+      const r = await syncConnection(userId, conn, opts);
+      for (const k of ['leidos', 'propuestos', 'duplicados', 'sinProcesar']) total[k] += r[k];
+    } catch (e) {
+      total.errores.push(`${conn.email}: ${e.message}`);
+      if (conns.length === 1) throw e;
+    }
+  }
+  return total;
+}
+
+async function syncConnection(userId, conn, opts = {}) {
+  const { messages, senders } = await fetchBankEmails(userId, { ...opts, connectionId: conn.id });
   const result = { leidos: messages.length, propuestos: 0, duplicados: 0, sinProcesar: 0 };
 
   for (const msg of messages) {
@@ -311,14 +362,14 @@ async function syncUser(userId, opts = {}) {
     if (seen) { result.duplicados++; continue; }
 
     const parsed = parseBankEmail(msg, senders);
-    const emailLink = webLink(userId, msg.id);
+    const emailLink = webLink(userId, msg.id, conn.email);
 
     // Duplicado contra movimientos manuales (mismo día, valor y descripción)
     if (parsed && parsed.date) {
       const dup = db.prepare(`SELECT id FROM transactions WHERE user_id = ? AND date = ? AND amount = ?
         AND (description = ? OR email_link = ?)`).get(userId, parsed.date, parsed.amount, parsed.description, emailLink);
       if (dup) {
-        db.prepare('INSERT OR IGNORE INTO processed_emails (user_id, message_id, proposed_id) VALUES (?, ?, NULL)').run(userId, msg.id);
+        db.prepare('INSERT OR IGNORE INTO processed_emails (user_id, message_id, proposed_id, connection_id) VALUES (?, ?, NULL, ?)').run(userId, msg.id, conn.id);
         result.duplicados++;
         continue;
       }
@@ -362,7 +413,7 @@ async function syncUser(userId, opts = {}) {
         msg.from, msg.subject, msg.date, emailLink,
         parsed ? notes.join(' · ') : 'No se pudo interpretar este correo: regístralo a mano.');
 
-    db.prepare('INSERT OR IGNORE INTO processed_emails (user_id, message_id, proposed_id) VALUES (?, ?, ?)').run(userId, msg.id, info.lastInsertRowid);
+    db.prepare('INSERT OR IGNORE INTO processed_emails (user_id, message_id, proposed_id, connection_id) VALUES (?, ?, ?, ?)').run(userId, msg.id, info.lastInsertRowid, conn.id);
     if (parsed) result.propuestos++; else result.sinProcesar++;
   }
   return result;
@@ -370,6 +421,6 @@ async function syncUser(userId, opts = {}) {
 
 module.exports = {
   gmailStatus, authUrl, exchangeCode, getAccessToken, revoke, syncUser,
-  getConnection, saveConnection, deleteConnection, listSenders, SCOPES, redirectUri, matchAccount,
+  getConnection, listConnections, saveConnection, deleteConnection, listSenders, SCOPES, redirectUri, matchAccount,
   messageIdFromLink, webLink, getMessage, safeEmailHtml,
 };

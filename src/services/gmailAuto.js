@@ -14,9 +14,9 @@ let running = false;
 const configured = () => Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 
 /** Guarda cómo le fue a una revisión (manual o automática). */
-function recordSync(userId, error = '') {
-  db.prepare(`UPDATE gmail_connections SET last_sync_at = datetime('now'), last_sync_error = ? WHERE user_id = ?`)
-    .run(String(error || '').slice(0, 300), userId);
+function recordSync(userId, error = '', connectionId = null) {
+  db.prepare(`UPDATE gmail_connections SET last_sync_at = datetime('now'), last_sync_error = ? WHERE user_id = ? ${connectionId ? 'AND id = ?' : ''}`)
+    .run(String(error || '').slice(0, 300), userId, ...(connectionId ? [connectionId] : []));
 }
 
 /** Revisa el correo de una persona. La primera vez mira 30 días; después solo los últimos 3 (los repetidos se ignoran). */
@@ -26,8 +26,8 @@ async function syncOne(conn) {
   if (!user) return null;
   return tzStore.run(user.timezone || 'America/Bogota', async () => {
     try {
-      const r = await gmail.syncUser(user.id, { days: conn.last_sync_at ? 3 : 30 });
-      recordSync(user.id);
+      const r = await gmail.syncUser(user.id, { days: conn.last_sync_at ? 3 : 30, connectionId: conn.id });
+      recordSync(user.id, '', conn.id);
       if (r.propuestos + r.sinProcesar > 0) {
         const n = r.propuestos + r.sinProcesar;
         require('./audit').log(user.id, 'gmail', null, 'revisión automática', `${r.leidos} leídos, ${r.propuestos} propuestos, ${r.sinProcesar} sin procesar`);
@@ -41,7 +41,7 @@ async function syncOne(conn) {
       }
       return r;
     } catch (e) {
-      recordSync(user.id, e.message);
+      recordSync(user.id, e.message, conn.id);
       return null;
     }
   });

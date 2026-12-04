@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node --no-warnings tests/correos.mjs && node --no-warnings tests/funcional.mjs",
+    "test": "node --no-warnings tests/migracion.mjs && node --no-warnings tests/correos.mjs && node --no-warnings tests/funcional.mjs",
+    "test:migracion": "node --no-warnings tests/migracion.mjs",
     "test:correos": "node --no-warnings tests/correos.mjs",
     "test:funcional": "node --no-warnings tests/funcional.mjs"
   },

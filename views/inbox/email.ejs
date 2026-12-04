@@ -5,6 +5,7 @@
   <dl class="email-meta">
     <dt>De</dt><dd><%= mail.from %></dd>
     <% if (mail.to) { %><dt>Para</dt><dd><%= mail.to %></dd><% } %>
+    <% if (mail.account) { %><dt>Cuenta</dt><dd><%= mail.account %></dd><% } %>
     <dt>Fecha</dt><dd><%= mail.date ? new Date(mail.date).toLocaleString('es-CO', { timeZone: user.timezone || 'America/Bogota', dateStyle: 'medium', timeStyle: 'short' }) : '' %></dd>
     <% if (mail.attachments.length) { %><dt>Adjuntos</dt><dd><%= mail.attachments.join(', ') %></dd><% } %>
   </dl>

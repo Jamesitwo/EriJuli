@@ -55,6 +55,34 @@ function migrate(db) {
   addColumn(db, 'transactions', 'debit_card_id', 'INTEGER REFERENCES debit_cards(id) ON DELETE SET NULL');
   addColumn(db, 'fixed_expenses', 'debit_card_id', 'INTEGER REFERENCES debit_cards(id) ON DELETE SET NULL');
 
+  // --- Varias cuentas de Gmail por persona: antes había una sola (user_id UNIQUE)
+  const oldUnique = db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'gmail_connections'`).get();
+  if (oldUnique && /user_id INTEGER NOT NULL UNIQUE/i.test(oldUnique.sql)) {
+    const keep = ['id', 'user_id', 'email', 'access_token', 'refresh_token', 'token_expiry', 'created_at', 'auto_minutes', 'last_sync_at', 'last_sync_error']
+      .filter((c) => columns(db, 'gmail_connections').includes(c)).join(', ');
+    db.exec('BEGIN');
+    try {
+      db.exec(`CREATE TABLE gmail_connections_nueva (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        email TEXT NOT NULL DEFAULT '',
+        access_token TEXT NOT NULL DEFAULT '',
+        refresh_token TEXT NOT NULL DEFAULT '',
+        token_expiry INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        auto_minutes INTEGER NOT NULL DEFAULT 30,
+        last_sync_at TEXT,
+        last_sync_error TEXT NOT NULL DEFAULT '',
+        UNIQUE (user_id, email)
+      )`);
+      db.exec(`INSERT INTO gmail_connections_nueva (${keep}) SELECT ${keep} FROM gmail_connections`);
+      db.exec('DROP TABLE gmail_connections');
+      db.exec('ALTER TABLE gmail_connections_nueva RENAME TO gmail_connections');
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
+  addColumn(db, 'processed_emails', 'connection_id', 'INTEGER'); // de qué cuenta de Gmail vino
+
   // --- Revisión automática de Gmail (cada cuánto, y cómo le fue a la última)
   addColumn(db, 'gmail_connections', 'auto_minutes', 'INTEGER NOT NULL DEFAULT 30'); // 0 = solo manual
   addColumn(db, 'gmail_connections', 'last_sync_at', 'TEXT');

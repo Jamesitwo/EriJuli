@@ -106,6 +106,11 @@ La bandeja de revisión ya funciona con propuestas manuales y CSV. Para leer cor
 6. En **Bancos → Administrar → Editar** escribe los **últimos 4 dígitos** de cada cuenta (y en
    Tarjetas los de cada tarjeta): así la app sabe de qué cuenta o tarjeta es cada correo.
 
+**Varias cuentas de Gmail:** si una tarjeta o banco te escribe a otro correo, en la Bandeja usa
+*Conectar otra cuenta de Gmail*. Todas se revisan con los mismos remitentes autorizados y cada una
+se puede desconectar por separado. Si la app en Google Cloud está en modo **Prueba**, agrega ese
+otro correo en *Pantalla de consentimiento → Usuarios de prueba*, o Google no dejará conectarlo.
+
 **Revisión automática:** después de conectar, la app revisa tu correo sola cada 30 minutos
 (se cambia en la Bandeja: 15 min, 30 min, 1 hora, 3 horas o solo manual) y te manda una
 notificación al celular cuando llegan movimientos nuevos (actívalas en *Seguridad*).

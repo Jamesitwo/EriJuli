@@ -113,19 +113,51 @@
       </form>
     </details>
 
-    <!-- Desconectar -->
-    <details class="mt-1">
-      <summary class="link">Desconectar Gmail</summary>
-      <form method="post" action="/gmail/desconectar" class="stack mt-1">
-        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-        <label class="check">
-          <input type="checkbox" name="borrar_propuestas">
-          Borrar también las propuestas importadas y las reglas aprendidas
-        </label>
-        <button class="btn btn-danger" type="submit"
-          onclick="return confirm('Se revocará el acceso de la app a tu Gmail. ¿Continuar?');">Desconectar y revocar acceso</button>
-      </form>
-    </details>
+    <!-- Cuentas de Gmail conectadas (puede haber varias) -->
+    <div class="gmail-accounts mt-1">
+      <strong>Cuentas conectadas (<%= gmail.accounts.length %>)</strong>
+      <% gmail.accounts.forEach(function (a) { %>
+        <details class="gmail-account">
+          <summary>
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#i-mail"/></svg>
+            <span class="gmail-account-mail"><%= a.email || 'Cuenta sin correo' %></span>
+            <% if (a.last_sync_error) { %><span class="badge badge-danger">Revisar</span><% } %>
+          </summary>
+          <% if (a.last_sync_error) { %><p class="muted"><small><%= a.last_sync_error %></small></p><% } %>
+          <form method="post" action="/gmail/desconectar" class="stack mt-1">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="connection_id" value="<%= a.id %>">
+            <label class="check">
+              <input type="checkbox" name="borrar_propuestas">
+              Borrar también las propuestas que llegaron de esta cuenta
+            </label>
+            <button class="btn btn-danger btn-sm" type="submit"
+              onclick="return confirm('Se revocará el acceso de la app a esta cuenta de Gmail. ¿Continuar?');">Desconectar esta cuenta</button>
+          </form>
+        </details>
+      <% }) %>
+      <details class="mt-1">
+        <summary class="link">＋ Conectar otra cuenta de Gmail</summary>
+        <form method="get" action="/gmail/conectar" class="stack mt-1 consent-note">
+          <p class="muted"><small>Útil si una tarjeta o banco te escribe a otro correo. Google te dejará elegir la cuenta; se leerán solo los remitentes autorizados, igual que en la primera.</small></p>
+          <label class="check">
+            <input type="checkbox" name="acepto" value="1" required>
+            <span>Autorizo leer los correos de mi banco en esa cuenta según la <a href="/privacidad" target="_blank" rel="noopener">política de privacidad</a>.</span>
+          </label>
+          <button class="btn btn-primary btn-sm" type="submit">Elegir cuenta de Google</button>
+        </form>
+      </details>
+      <% if (gmail.accounts.length > 1) { %>
+        <details class="mt-1">
+          <summary class="link">Desconectar todas</summary>
+          <form method="post" action="/gmail/desconectar" class="stack mt-1">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <label class="check"><input type="checkbox" name="borrar_propuestas"> Borrar también las propuestas importadas y las reglas aprendidas</label>
+            <button class="btn btn-danger btn-sm" type="submit" onclick="return confirm('Se revocará el acceso a todas tus cuentas de Gmail. ¿Continuar?');">Desconectar todas</button>
+          </form>
+        </details>
+      <% } %>
+    </div>
   <% } else { %>
     <form method="get" action="/gmail/conectar" class="stack mt-1 consent-note">
       <p class="muted">Antes de conectar, ten presente:</p>

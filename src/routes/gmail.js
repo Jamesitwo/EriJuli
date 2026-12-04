@@ -33,9 +33,14 @@ router.get('/gmail/callback', async (req, res) => {
   delete req.session.gmailState;
   try {
     const tokens = await gmail.exchangeCode(req, code);
-    gmail.saveConnection(req.user.id, tokens);
-    log(req.user.id, 'gmail', null, 'conectar', `Cuenta ${tokens.email} conectada (solo lectura)`);
-    setFlash(req, 'success', `Gmail conectado como ${tokens.email}. Agrega los remitentes de tu banco y sincroniza.`);
+    const saved = gmail.saveConnection(req.user.id, tokens);
+    const total = gmail.listConnections(req.user.id).length;
+    log(req.user.id, 'gmail', saved.id, 'conectar', `Cuenta ${tokens.email} conectada (solo lectura)`);
+    setFlash(req, 'success', !saved.isNew
+      ? `${tokens.email} ya estaba conectada; se renovó el permiso.`
+      : total > 1
+        ? `Listo: ${tokens.email} quedó conectada. Ahora la app revisa ${total} cuentas de Gmail con los mismos remitentes autorizados.`
+        : `Gmail conectado como ${tokens.email}. Agrega los remitentes de tu banco y sincroniza.`);
   } catch (e) {
     setFlash(req, 'error', e.message);
   }
@@ -44,7 +49,20 @@ router.get('/gmail/callback', async (req, res) => {
 
 // Desconectar y borrar credenciales (RC-15)
 router.post('/gmail/desconectar', async (req, res) => {
-  await gmail.revoke(req.user.id);
+  // Una cuenta (connection_id) o todas
+  const conn = req.body.connection_id ? gmail.getConnection(req.user.id, Number(req.body.connection_id)) : null;
+  if (req.body.connection_id && !conn) return res.redirect('/bandeja');
+  if (conn && req.body.borrar_propuestas) {
+    const ids = db.prepare('SELECT proposed_id FROM processed_emails WHERE user_id = ? AND connection_id = ? AND proposed_id IS NOT NULL').all(req.user.id, conn.id).map((r) => r.proposed_id);
+    for (const id of ids) db.prepare(`DELETE FROM proposed_movements WHERE user_id = ? AND id = ? AND status IN ('propuesto','sin_procesar')`).run(req.user.id, id);
+    db.prepare('DELETE FROM processed_emails WHERE user_id = ? AND connection_id = ?').run(req.user.id, conn.id);
+  }
+  await gmail.revoke(req.user.id, conn ? conn.id : null);
+  if (conn) {
+    log(req.user.id, 'gmail', conn.id, 'desconectar', conn.email);
+    setFlash(req, 'success', `${conn.email} desconectada${req.body.borrar_propuestas ? ' y sus propuestas eliminadas' : ''}. Sus credenciales fueron borradas.`);
+    return res.redirect('/bandeja');
+  }
   if (req.body.borrar_propuestas) {
     const info = db.prepare(`DELETE FROM proposed_movements WHERE user_id = ? AND status IN ('propuesto','sin_procesar')`).run(req.user.id);
     db.prepare('DELETE FROM processed_emails WHERE user_id = ?').run(req.user.id);
@@ -63,8 +81,12 @@ router.post('/gmail/sincronizar', async (req, res) => {
     const days = Math.min(Math.max(1, Number(req.body.dias) || 30), 365);
     const r = await gmail.syncUser(req.user.id, { days });
     require('../services/gmailAuto').recordSync(req.user.id);
+    for (const err of r.errores || []) {
+      const email = err.split(':')[0];
+      db.prepare('UPDATE gmail_connections SET last_sync_error = ? WHERE user_id = ? AND email = ?').run(err.slice(email.length + 2).slice(0, 300), req.user.id, email);
+    }
     log(req.user.id, 'gmail', null, 'sincronizar', `${r.leidos} leídos, ${r.propuestos} propuestos, ${r.duplicados} duplicados, ${r.sinProcesar} sin procesar`);
-    setFlash(req, 'success', `Sincronización lista: ${r.leidos} correos leídos, ${r.propuestos} movimientos propuestos, ${r.duplicados} duplicados ignorados, ${r.sinProcesar} sin procesar.`);
+    setFlash(req, (r.errores || []).length ? 'warning' : 'success', `Sincronización lista: ${r.leidos} correos leídos, ${r.propuestos} movimientos propuestos, ${r.duplicados} duplicados ignorados, ${r.sinProcesar} sin procesar.${(r.errores || []).length ? ' No se pudo leer: ' + r.errores.join(' | ') : ''}`);
   } catch (e) {
     require('../services/gmailAuto').recordSync(req.user.id, e.message);
     setFlash(req, 'error', e.message);

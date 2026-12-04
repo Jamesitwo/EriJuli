@@ -49,11 +49,23 @@ const mails = {
   m5: [AN, 'Bancolombia: Pagaste $30,000 en EPM desde tu cuenta *5555 el 16/11/2026 18:00.'],
 };
 let query = '';
-globalThis.fetch = async (url) => {
+const mails2 = {};
+globalThis.fetch = async (url, o = {}) => {
   const u2 = String(url);
+  const box = /tok2/.test(String((o.headers || {}).Authorization || '')) ? mails2 : mails;
+  if (box === mails2) {
+    const json2 = (x) => ({ ok: true, status: 200, json: async () => x });
+    if (u2.includes('/messages?q=')) return json2({ messages: Object.keys(mails2).map((id) => ({ id })) });
+    const id2 = /messages\/(\w+)\?/.exec(u2)[1];
+    if (!mails2[id2]) return { ok: false, status: 404, json: async () => ({}) };
+    const hdr = [{ name: 'From', value: mails2[id2][0] }, { name: 'Subject', value: 'Alertas' }, { name: 'Date', value: 'Mon, 17 Nov 2026 10:00:00 -0500' }];
+    if (u2.includes('format=full')) return json2({ id: id2, snippet: mails2[id2][1], payload: { mimeType: 'text/plain', headers: hdr, body: { data: Buffer.from(mails2[id2][1]).toString('base64url') } } });
+    return json2({ id: id2, snippet: mails2[id2][1], payload: { headers: hdr } });
+  }
   const json = (o) => ({ ok: true, status: 200, json: async () => o });
   if (u2.includes('/messages?q=')) { query = decodeURIComponent(u2.split('q=')[1].split('&')[0]); return json({ messages: Object.keys(mails).map((id) => ({ id })) }); }
   const id = /messages\/(\w+)\?/.exec(u2)[1];
+  if (!mails[id]) return { ok: false, status: 404, json: async () => ({}) };
   if (u2.includes('format=full')) {
     const html = '<html><body><h1>Bancolombia</h1><p>' + mails[id][1] + '</p><img src="https://tracker.example/p.gif"><script>alert(1)</script><a href="javascript:alert(2)" onclick="x()">link</a></body></html>';
     return json({ id, snippet: mails[id][1], payload: { mimeType: 'multipart/alternative', headers: [{ name: 'From', value: mails[id][0] }, { name: 'Subject', value: 'Alertas y Notificaciones' }, { name: 'Date', value: 'Mon, 17 Nov 2026 10:00:00 -0500' }],
@@ -124,6 +136,34 @@ mails.m10 = [AN, 'Bancolombia: Compraste $8,000.00 en RAPPI con tu tarjeta debit
 await gmail.syncUser(u, { days: 3 });
 const vd = P('Compra en RAPPI%');
 ok(vd && vd.container_from_id === ahorro && vd.card_id === null, 'La débito virtual saca de la misma cuenta', JSON.stringify(vd));
+
+// ---------- Varias cuentas de Gmail (una tarjeta que escribe a otro correo)
+const second = gmail.saveConnection(u, { email: 'Tarjeta.Otra@gmail.com', access_token: 'tok2', refresh_token: 'ref2', token_expiry: Date.now() + 3600e3 });
+ok(second.isNew && gmail.listConnections(u).length === 2, 'Se puede conectar una segunda cuenta de Gmail');
+ok(db.prepare('SELECT auto_minutes FROM gmail_connections WHERE id = ?').get(second.id).auto_minutes === db.prepare('SELECT auto_minutes FROM gmail_connections WHERE user_id = ? ORDER BY id LIMIT 1').get(u).auto_minutes, 'La cuenta nueva hereda la frecuencia de revisión');
+ok(!gmail.saveConnection(u, { email: 'tarjeta.otra@gmail.com', access_token: 'tok2', refresh_token: 'ref2', token_expiry: Date.now() + 3600e3 }).isNew, 'Reconectar la misma cuenta no la duplica');
+mails2.x1 = [AN, 'Bancolombia: Compraste $77,000.00 en FALABELLA con tu tarjeta *4821 el 20/11/2026 12:00.'];
+const multi = await gmail.syncUser(u, { days: 3 });
+const fx = P('Compra en FALABELLA%');
+ok(fx && fx.card_id === card && /u\/tarjeta\.otra%40gmail\.com\/#all\/x1/.test(fx.email_link), 'Los correos de la segunda cuenta llegan a la Bandeja (con el enlace a esa cuenta)', JSON.stringify(fx));
+ok(db.prepare('SELECT connection_id c FROM processed_emails WHERE message_id = ?').get('x1').c === second.id, 'Se recuerda de qué cuenta vino cada correo');
+ok(multi.leidos >= 1 && multi.errores.length === 0, 'Sincronizar revisa todas las cuentas', JSON.stringify(multi));
+const m2 = await gmail.getMessage(u, 'x1');
+ok(m2.account === 'tarjeta.otra@gmail.com' && /FALABELLA/.test(m2.text), 'Ver correo abre el de la cuenta correcta');
+ok(/u\/tarjeta\.otra%40gmail\.com/.test(gmail.webLink(u, 'x1')), '"Abrir en Gmail" usa la cuenta correcta');
+const st = gmail.gmailStatus(u);
+ok(st.accounts.length === 2 && /2 cuentas de Gmail/.test(st.message), 'El estado muestra las dos cuentas');
+// La revisión automática revisa cada cuenta por separado
+db.prepare("UPDATE gmail_connections SET auto_minutes = 30, last_sync_at = datetime('now', '-40 minutes') WHERE user_id = ?").run(u);
+mails2.x2 = [AN, 'Bancolombia: Compraste $15,000.00 en CINE COLOMBIA con tu tarjeta *4821 el 20/11/2026 19:00.'];
+await auto.runCycle();
+ok(!!P('Compra en CINE COLOMBIA%') && db.prepare("SELECT COUNT(*) n FROM gmail_connections WHERE user_id = ? AND last_sync_at > datetime('now', '-1 minute')").get(u).n === 2, 'La revisión automática pasa por las dos cuentas');
+// Si una cuenta falla, la otra sigue
+db.prepare('UPDATE gmail_connections SET token_expiry = 0, refresh_token = ? WHERE id = ?').run(require('../src/utils/crypto').encrypt(''), second.id);
+const partial = await gmail.syncUser(u, { days: 3 });
+ok(partial.errores.length === 1 && /tarjeta\.otra/.test(partial.errores[0]), 'Si una cuenta falla, se avisa y las demás se revisan', JSON.stringify(partial.errores));
+gmail.deleteConnection(u, second.id);
+ok(gmail.listConnections(u).length === 1, 'Se puede desconectar solo una cuenta');
 
 // ---------- Ver el correo dentro de la app
 ok(a && a.email_link === 'https://mail.google.com/mail/u/correo%40gmail.com/#all/m1', 'El enlace abre ese correo en la cuenta correcta de Gmail', a && a.email_link);
