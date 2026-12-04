@@ -67,16 +67,19 @@
     <details class="mt-1">
       <summary class="link">Remitentes autorizados (<%= senders.length %>)</summary>
       <p class="muted mt-1">La app SOLO lee correos de los remitentes que autorizas aquí (ej. los avisos de tu banco). Puedes poner un correo exacto o un dominio completo: Bancolombia envía desde varias direcciones (<code>an.</code>, <code>ayn.</code>), así que es mejor autorizar <code>notificacionesbancolombia.com</code>.</p>
-      <% if (!senders.some(function (s) { return /notificacionesbancolombia/.test(s.sender); })) { %>
-      <form method="post" action="/gmail/remitentes" class="mt-1">
+      <% const quick = [['notificacionesbancolombia.com', 'Alertas Bancolombia', /bancolombia/i], ['rappicard.co', 'RappiCard', /rappi/i]]
+           .filter(function (q) { return !senders.some(function (s) { return s.sender.indexOf(q[0]) !== -1; }); }); %>
+      <% if (quick.length) { %><div class="flex-wrap mt-1" style="display:flex;gap:8px;flex-wrap:wrap"><% } %>
+      <% quick.forEach(function (q) { const bk = banks.find(function (b) { return q[2].test(b.name); }); %>
+      <form method="post" action="/gmail/remitentes">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-        <input type="hidden" name="sender" value="notificacionesbancolombia.com">
-        <input type="hidden" name="label" value="Alertas Bancolombia">
-        <% const bcol = banks.find(function (b) { return /bancolombia/i.test(b.name); }); %>
-        <% if (bcol) { %><input type="hidden" name="bank_id" value="<%= bcol.id %>"><% } %>
-        <button class="btn btn-ghost btn-sm" type="submit"><svg class="ic ic-sm"><use href="#i-plus"/></svg> Autorizar alertas de Bancolombia</button>
+        <input type="hidden" name="sender" value="<%= q[0] %>">
+        <input type="hidden" name="label" value="<%= q[1] %>">
+        <% if (bk) { %><input type="hidden" name="bank_id" value="<%= bk.id %>"><% } %>
+        <button class="btn btn-ghost btn-sm" type="submit"><svg class="ic ic-sm"><use href="#i-plus"/></svg> Autorizar <%= q[1].replace('Alertas ', '') %></button>
       </form>
-      <% } %>
+      <% }) %>
+      <% if (quick.length) { %></div><% } %>
       <div class="stack mt-1">
         <% senders.forEach(function (s) { %>
           <div class="flex-between">

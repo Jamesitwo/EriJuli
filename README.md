@@ -121,8 +121,11 @@ Lo que hace la app con tu correo (privacidad primero):
 
 - Permiso de **solo lectura** (`gmail.readonly`), revocable en cualquier momento desde la app.
 - Solo lee correos de los **remitentes que tú autorices**.
-- Pide los mensajes en modo *metadata*: guarda únicamente valor, fecha, comercio y enlace
-  al correo; **nunca el cuerpo del correo ni números completos de cuenta**.
+- Lee el comienzo de cada correo autorizado para sacar valor, fecha, comercio y tarjeta, pero
+  guarda únicamente esos datos y el enlace al correo; **nunca el cuerpo del correo ni números
+  completos de cuenta**.
+- Entiende alertas en frase (Bancolombia: "Pagaste $6,500.00…") y en formato de campos
+  (RappiCard y similares: *Monto*, *Método de pago*, *Comercio*, *Fecha de la transacción*).
 - Los movimientos quedan como **propuestos**: tú los aceptas, editas o descartas.
 - Aprende tus decisiones ("este comercio → esta categoría y cuenta") y evita duplicados.
 - Bancolombia: reconoce ingresos ("Recibiste…") y egresos ("Pagaste…"), valores tipo `$100,000`

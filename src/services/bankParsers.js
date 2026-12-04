@@ -74,7 +74,7 @@ const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toL
 
 // RC-18: el verbo de la frase dice si entró o salió dinero
 const INCOME_VERBS = /recibiste|te\s+(?:envio|enviaron|consigno|consignaron|transfirio|transfirieron|abonaron)|abono\s+(?:a|en)\s+tu|consignacion|transferencia\s+recibida|deposito|reembolso|reintegro|devolucion/;
-const EXPENSE_VERBS = /pagaste|compraste|\bcompra\b|\bpago\b|retiraste|\bretiro\b|transferiste|enviaste|transferencia\s+(?:enviada|realizada)|debito|\bcargo\b|cuota\s+de\s+manejo|avance|descuento\s+de/;
+const EXPENSE_VERBS = /pagaste|compraste|realizaste\s+(?:una\s+)?compra|\bcompra\b|\bpago\b|retiraste|\bretiro\b|transferiste|enviaste|transferencia\s+(?:enviada|realizada)|debito|\bcargo\b|cuota\s+de\s+manejo|avance|descuento\s+de/;
 
 /** RC-21: últimos 4 dígitos con uno o dos asteriscos delante (o "terminada en"). */
 function last4Of(text) {
@@ -111,13 +111,76 @@ function classify(text) {
     const k = llave[1];
     return { kind, description: `Pago QR a llave …${k.slice(-4)}`, noCategory: true };
   }
-  const who = counterpartOf(text, kind);
+  // Quita el código de referencia del comercio: "FACEBK *DCEWGENQ94" → "FACEBK"
+  const who = counterpartOf(text, kind).replace(/\s*\*[A-Z0-9]{4,}$/i, '').trim();
+  // "con tu T.Cred *3396" / "tarjeta de crédito": compra con tarjeta de crédito
+  const creditCard = /\bt\.?\s?cred\b|tarjeta\s+de\s+credito|\btc\s*\*/.test(t);
   if (kind === 'ingreso') return { kind, description: who ? `Transferencia de ${who}` : 'Ingreso' };
   if (/cuota\s+de\s+manejo/.test(t)) return { kind, description: 'Cuota de manejo' };
   if (/retir/.test(t)) return { kind, description: 'Retiro en cajero', cash: true };
-  if (/transferiste|enviaste|transferencia\s+(?:enviada|realizada)/.test(t)) return { kind, description: who ? `Transferencia a ${who}` : 'Transferencia enviada' };
+  if (/transferiste|enviaste|transferencia\s+(?:enviada|realizada)/.test(t)) {
+    // "a la cuenta *91276080470": se guardan los últimos 4 del destino (puede ser otra cuenta tuya)
+    const dest = /\ba\s+(?:la\s+)?(?:cuenta|cta\.?|producto)(?:\s+(?:de\s+ahorros|corriente|nequi|daviplata))?\s*(?:no\.?\s*)?\*{0,4}\s?(\d{4,})/i.exec(text);
+    const toLast4 = dest ? dest[1].slice(-4) : '';
+    return { kind, description: who ? `Transferencia a ${who}` : toLast4 ? `Transferencia a cuenta *${toLast4}` : 'Transferencia enviada', toLast4 };
+  }
   const verb = /compra|compraste/.test(t) ? 'Compra' : 'Pago';
-  return { kind, description: who ? `${verb} en ${who}` : verb };
+  return { kind, description: who ? `${verb} en ${who}` : verb, creditCard };
+}
+
+// ---------- Correos tipo "formulario": Monto / Comercio / Método de pago / Fecha (RappiCard, Nu, Falabella…) ----------
+const FIELD_LABELS = {
+  amount: ['valor de la compra', 'valor de la transaccion', 'valor del pago', 'valor total', 'monto', 'valor', 'total', 'importe'],
+  merchant: ['nombre del comercio', 'comercio', 'establecimiento', 'lugar de compra', 'lugar', 'destinatario', 'beneficiario'],
+  card: ['metodo de pago', 'medio de pago', 'tarjeta', 'producto', 'cuenta'],
+  when: ['fecha de la transaccion', 'fecha y hora', 'fecha'],
+  other: ['no. de autorizacion', 'numero de autorizacion', 'autorizacion', 'referencia', 'hora', 'cuotas', 'detalle de tu transaccion', 'tipo de transaccion', 'estado'],
+};
+const ALL_LABELS = Object.values(FIELD_LABELS).flat().sort((a, b) => b.length - a.length);
+const labelRe = (l) => l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
+
+/** El primer valor en pesos dentro de las 140 letras que siguen a la acción (pagaste, transferiste, recibiste…). */
+function actionAmount(text) {
+  const t = norm(text);
+  const m = /(transferiste|pagaste|compraste|realizaste|recibiste|retiraste|enviaste|te\s+(?:enviaron|transfirieron|consignaron)|abono|consignacion|transferencia\s+recibida)/.exec(t);
+  if (!m) return null;
+  const { moneyValues } = require('./receiptParser');
+  const windowText = String(text).slice(m.index, m.index + 160);
+  const signed = windowText.match(/\$\s?\d[\d.,]*/);
+  const vals = moneyValues(signed ? signed[0] : windowText);
+  return vals.length ? vals[0] : null;
+}
+
+/** Lee los campos "Etiqueta valor" del correo. El texto se compara sin tildes. */
+function labeledFields(text) {
+  const plain = norm(text); // misma longitud que el original (solo quita tildes y pasa a minúsculas)
+  const original = String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const any = new RegExp(`(?<![a-z0-9])(${ALL_LABELS.map(labelRe).join('|')})(?![a-z0-9])\\s*:?\\s*`, 'g');
+  const hits = [];
+  let m;
+  while ((m = any.exec(plain))) hits.push({ label: m[1].replace(/\s+/g, ' '), start: m.index, valueStart: m.index + m[0].length });
+  const out = {};
+  hits.forEach((h, i) => {
+    const value = original.slice(h.valueStart, i + 1 < hits.length ? hits[i + 1].start : h.valueStart + 80).trim().replace(/[.;,]+$/, '');
+    for (const [field, labels] of Object.entries(FIELD_LABELS)) {
+      if (field !== 'other' && labels.includes(h.label) && out[field] === undefined && value) out[field] = value;
+    }
+  });
+  const res = {};
+  if (out.amount) {
+    const { moneyValues } = require('./receiptParser');
+    const vals = moneyValues(out.amount.startsWith('$') ? out.amount : '$' + out.amount);
+    if (vals.length) res.amount = vals[0];
+  }
+  if (out.merchant && out.merchant.length <= 60 && !/^\$|^\d+$/.test(out.merchant)) res.merchant = out.merchant.replace(/\s+/g, ' ');
+  if (out.card) { const c = /\*{1,4}\s?(\d{4})\b|(\d{4})\s*$/.exec(out.card); if (c) res.last4 = c[1] || c[2]; }
+  if (out.when) {
+    const iso = /(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(out.when);
+    const dmy = /(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(?:a\s+las\s+)?(\d{1,2}):(\d{2}))?/.exec(out.when);
+    if (iso) { res.date = `${iso[1]}-${iso[2]}-${iso[3]}`; if (iso[4]) res.time = `${iso[4].padStart(2, '0')}:${iso[5]}`; }
+    else if (dmy) { res.date = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`; if (dmy[4]) res.time = `${dmy[4].padStart(2, '0')}:${dmy[5]}`; }
+  }
+  return res;
 }
 
 const BANK_PATTERNS = [
@@ -136,7 +199,8 @@ const BANK_PATTERNS = [
  * @param {Object} email {from, subject, snippet, date}
  */
 function parseBankEmail(email, knownSenders = []) {
-  const text = `${email.subject || ''}. ${email.snippet || ''}`.replace(/\s+/g, ' ').trim();
+  // Asunto + el comienzo del correo (ahí está el detalle; la publicidad suele ir después). Si no hay cuerpo, el extracto.
+  const text = `${email.subject || ''}. ${String(email.body || email.snippet || '').slice(0, 900)}`.replace(/\s+/g, ' ').trim();
   if (text.length < 5) return null;
   const from = String(email.from || '').toLowerCase();
 
@@ -148,26 +212,34 @@ function parseBankEmail(email, knownSenders = []) {
   const result = (template ? template.classify : classify)(text);
   if (!result) return null;
 
-  // RC-19: "$100,000" y "$6,500.00" (coma de miles) y también "$100.000" o "$6.500,00"
-  const amount = findAmount([text]);
+  const fields = labeledFields(text);
+  // RC-19: "$100,000" y "$6,500.00" (coma de miles) y también "$100.000" o "$6.500,00".
+  // Primero el valor que acompaña a la acción ("Transferiste $1,700,000…"); así un precio de la publicidad nunca se cuela.
+  const amount = actionAmount(text) || fields.amount || findAmount([text]);
   if (!amount || amount <= 0) return null;
 
   // RC-20: día/mes/año y hora de 24 horas
-  const date = findDate(text, new Date().toLocaleDateString('en-CA', { timeZone: currentTimeZone() }))
+  const date = fields.date || findDate(text, new Date().toLocaleDateString('en-CA', { timeZone: currentTimeZone() }))
     || extractDate(text) || (email.date ? new Date(email.date).toLocaleDateString('en-CA', { timeZone: currentTimeZone() }) : null);
-  const time = (/\b([01]?\d|2[0-3]):([0-5]\d)\b/.exec(text) || [])[0] || '';
+  const time = fields.time || (/\b([01]?\d|2[0-3]):([0-5]\d)\b/.exec(text) || [])[0] || '';
+  // Si el correo trae el comercio como campo ("Comercio: OpenAI"), la descripción lo usa
+  let description = result.description;
+  if (fields.merchant && result.kind === 'gasto' && !result.noCategory && /^(Compra|Pago|Gasto)$/.test(description)) description = `${description === 'Pago' ? 'Pago' : 'Compra'} en ${fields.merchant}`;
+  if (fields.merchant && result.kind === 'ingreso' && description === 'Ingreso') description = `Transferencia de ${fields.merchant}`;
 
   return {
     kind: result.kind,
-    description: result.description,
+    description,
     noCategory: Boolean(result.noCategory),
     cash: Boolean(result.cash),
     amount,
     date,
     time,
-    last4: last4Of(text) || extractLast4(text),
+    last4: last4Of(text) || fields.last4 || extractLast4(text),
+    toLast4: result.toLast4 || '',
+    creditCard: Boolean(result.creditCard),
     bank: template ? template.name : '',
   };
 }
 
-module.exports = { parseBankEmail, BANK_PATTERNS, extractAmount, extractDate, extractMerchant, extractLast4, last4Of, classify };
+module.exports = { labeledFields, parseBankEmail, BANK_PATTERNS, extractAmount, extractDate, extractMerchant, extractLast4, last4Of, classify };

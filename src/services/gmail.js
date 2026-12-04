@@ -4,8 +4,8 @@
  *
  * - Conexión por OAuth de solo lectura (gmail.readonly); nunca se pide la contraseña.
  * - Se leen SOLO los correos de los remitentes que la persona autoriza (RC-02).
- * - Los mensajes se piden en modo "metadata" (asunto, remitente, fecha y extracto):
- *   NO se descarga ni se guarda el cuerpo completo del correo (RC-14).
+ * - Del correo se lee el comienzo para sacar valor, comercio, tarjeta y fecha; el cuerpo
+ *   NO se guarda en la base de datos (RC-14).
  * - Cada movimiento detectado queda como PROPUESTO en la bandeja; nada afecta
  *   saldos hasta que se acepte, edite o descarte (RC-07).
  * - Evita duplicados entre correos y registros manuales (RC-10) y guarda el
@@ -196,8 +196,8 @@ async function fetchBankEmails(userId, { days = 30, max = 50, connectionId = nul
 
   const messages = [];
   for (const item of (list.messages || [])) {
-    // metadata: solo encabezados y extracto, nunca el cuerpo (RC-14)
-    const msgRes = await fetch(`${GMAIL_API}/messages/${item.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`, {
+    // Se lee el correo para sacar valor, comercio, cuenta y fecha; el cuerpo NO se guarda (RC-14)
+    const msgRes = await fetch(`${GMAIL_API}/messages/${item.id}?format=full`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!msgRes.ok) continue;
@@ -209,6 +209,7 @@ async function fetchBankEmails(userId, { days = 30, max = 50, connectionId = nul
       subject: headers.subject || '',
       date: headers.date || '',
       snippet: msg.snippet || '',
+      body: bodyText(msg.payload).slice(0, 4000),
     });
   }
   return { messages, senders };
@@ -231,6 +232,33 @@ function webLink(userId, messageId, email = null) {
   }
   const who = email ? encodeURIComponent(email) : '0';
   return `https://mail.google.com/mail/u/${who}/#all/${messageId}`;
+}
+
+/** Texto legible del correo (texto plano o HTML sin etiquetas), solo para interpretarlo. */
+function bodyText(payload) {
+  let html = '', text = '';
+  (function walk(part) {
+    if (!part) return;
+    const type = String(part.mimeType || '').toLowerCase();
+    if (!part.filename && type === 'text/plain' && !text) text = decodePart(part);
+    else if (!part.filename && type === 'text/html' && !html) html = decodePart(part);
+    (part.parts || []).forEach(walk);
+  })(payload);
+  const plain = text.replace(/\s+/g, ' ').trim();
+  const fromHtml = htmlToText(html);
+  // Algunos remitentes mandan un texto plano incompleto ("ver en el navegador"): se usa la versión más completa
+  return fromHtml.length > plain.length * 1.3 ? fromHtml : (plain || fromHtml);
+}
+
+function htmlToText(html) {
+  return String(html || '')
+    .replace(/<(script|style|head|title)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<br\s*\/?>|<\/(p|div|tr|td|th|li|h\d|table)>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&([a-z])acute;/gi, (_, c) => c + '\u0301').replace(/&ntilde;/gi, 'ñ').replace(/&iexcl;/gi, '¡')
+    .normalize('NFC').replace(/\s+/g, ' ').trim();
 }
 
 function decodePart(part) {
@@ -322,7 +350,8 @@ function matchAccount(userId, parsed, from) {
     if (!out.card && !out.container) out.container = db.prepare(`SELECT * FROM containers WHERE user_id = ? AND last4 = ? AND archived = 0`).get(userId, parsed.last4) || null;
     out.byLast4 = Boolean(out.card || out.container);
   }
-  if (!out.card && !out.container) {
+  // Compra con tarjeta de crédito que aún no está registrada: no se descuenta de ninguna cuenta
+  if (!out.card && !out.container && !parsed.creditCard) {
     const sender = db.prepare(`SELECT * FROM email_senders WHERE user_id = ? AND active = 1 AND bank_id IS NOT NULL AND instr(lower(?), lower(replace(sender, '@', ''))) > 0`)
       .get(userId, String(from || '').replace(/@/g, '')) || null;
     if (sender) out.container = db.prepare(`SELECT * FROM containers WHERE user_id = ? AND bank_id = ? AND kind = 'cuenta' AND archived = 0`).get(userId, sender.bank_id) || null;
@@ -390,13 +419,21 @@ async function syncConnection(userId, conn, opts = {}) {
     else if (m.container) { if (kind === 'ingreso') toId = m.container.id; else fromId = m.container.id; }
     // Retiro en cajero: es un movimiento de la cuenta al efectivo, no un gasto
     if (parsed && parsed.cash && m.cash && !cardId) { kind = 'transferencia'; toId = m.cash.id; }
+    // Transferencia a otra cuenta TUYA (por sus últimos 4): es un movimiento entre cuentas, no un gasto
+    let ownDest = null;
+    if (parsed && parsed.toLast4 && !cardId) {
+      ownDest = db.prepare('SELECT * FROM containers WHERE user_id = ? AND last4 = ? AND archived = 0').get(userId, parsed.toLast4) || null;
+      if (ownDest && ownDest.id !== fromId) { kind = 'transferencia'; toId = ownDest.id; } else ownDest = null;
+    }
     if (kind === 'ingreso') fromId = null;
     if (kind === 'gasto') toId = null;
 
     const notes = [];
     if (parsed && parsed.time) notes.push(`Hora: ${parsed.time}`);
-    if (parsed && parsed.last4) notes.push(m.card && m.alias ? `Tarjeta ${m.card.name} (${m.alias.label.toLowerCase()} *${parsed.last4})` : m.debit ? `Tarjeta débito *${parsed.last4} (${m.debit.name}${m.alias ? ', ' + m.alias.label.toLowerCase() : ''})` : `Cuenta *${parsed.last4}${m.byLast4 ? '' : ' (no la reconocí: agrégale los 4 dígitos a tu cuenta o tarjeta)'}`);
+    if (parsed && parsed.creditCard && !m.card) notes.push(`Compra con tarjeta de crédito *${parsed.last4 || '----'}: créala en Tarjetas con esos 4 dígitos para que estas compras sumen a su deuda.`);
+    else if (parsed && parsed.last4) notes.push(m.card && m.alias ? `Tarjeta ${m.card.name} (${m.alias.label.toLowerCase()} *${parsed.last4})` : m.debit ? `Tarjeta débito *${parsed.last4} (${m.debit.name}${m.alias ? ', ' + m.alias.label.toLowerCase() : ''})` : `Cuenta *${parsed.last4}${m.byLast4 ? '' : ' (no la reconocí: agrégale los 4 dígitos a tu cuenta o tarjeta)'}`);
     if (parsed && parsed.noCategory && !(rule && rule.category_id)) notes.push('Pago por QR sin comercio: elige la categoría.');
+    if (ownDest) notes.push(`Va a tu cuenta ${ownDest.name} (*${parsed.toLast4}): se registra como movimiento entre cuentas, no como gasto.`);
 
     const status = parsed ? 'propuesto' : 'sin_procesar';
     const info = db.prepare(`INSERT INTO proposed_movements
@@ -422,5 +459,5 @@ async function syncConnection(userId, conn, opts = {}) {
 module.exports = {
   gmailStatus, authUrl, exchangeCode, getAccessToken, revoke, syncUser,
   getConnection, listConnections, saveConnection, deleteConnection, listSenders, SCOPES, redirectUri, matchAccount,
-  messageIdFromLink, webLink, getMessage, safeEmailHtml,
+  messageIdFromLink, webLink, getMessage, safeEmailHtml, htmlToText, bodyText,
 };

@@ -67,7 +67,7 @@ globalThis.fetch = async (url, o = {}) => {
   const id = /messages\/(\w+)\?/.exec(u2)[1];
   if (!mails[id]) return { ok: false, status: 404, json: async () => ({}) };
   if (u2.includes('format=full')) {
-    const html = '<html><body><h1>Bancolombia</h1><p>' + mails[id][1] + '</p><img src="https://tracker.example/p.gif"><script>alert(1)</script><a href="javascript:alert(2)" onclick="x()">link</a></body></html>';
+    const html = mails[id][2] || ('<html><body><h1>Bancolombia</h1><p>' + mails[id][1] + '</p><img src="https://tracker.example/p.gif"><script>alert(1)</script><a href="javascript:alert(2)" onclick="x()">link</a></body></html>');
     return json({ id, snippet: mails[id][1], payload: { mimeType: 'multipart/alternative', headers: [{ name: 'From', value: mails[id][0] }, { name: 'Subject', value: 'Alertas y Notificaciones' }, { name: 'Date', value: 'Mon, 17 Nov 2026 10:00:00 -0500' }],
       parts: [{ mimeType: 'text/plain', body: { data: Buffer.from(mails[id][1]).toString('base64url') } }, { mimeType: 'text/html', headers: [{ name: 'Content-Type', value: 'text/html; charset="UTF-8"' }], body: { data: Buffer.from(html).toString('base64url') } }] } });
   }
@@ -164,6 +164,79 @@ const partial = await gmail.syncUser(u, { days: 3 });
 ok(partial.errores.length === 1 && /tarjeta\.otra/.test(partial.errores[0]), 'Si una cuenta falla, se avisa y las demás se revisan', JSON.stringify(partial.errores));
 gmail.deleteConnection(u, second.id);
 ok(gmail.listConnections(u).length === 1, 'Se puede desconectar solo una cuenta');
+
+// ---------- RappiCard: correo tipo formulario (Monto / Método de pago / Comercio / Fecha)
+{
+  const rappiHtml = `<html><head><style>.x{color:red}</style></head><body><table width="630"><tr><td><img src="https://rappicard.co/logo.png" alt="630x187x1"></td></tr>
+    <tr><td><p>&iexcl;Hola, JAMES PESCA OROZCO!</p><p>Realizaste una compra con tu RappiCard.</p></td></tr>
+    <tr><td><b>Detalle de tu transacci&oacute;n:</b></td></tr>
+    <tr><td>Monto</td></tr><tr><td><strong>$17.889,30</strong></td></tr>
+    <tr><td>M&eacute;todo de pago</td></tr><tr><td>*3450</td></tr>
+    <tr><td>No. de autorizaci&oacute;n</td></tr><tr><td>851972</td></tr>
+    <tr><td>Comercio</td></tr><tr><td>OpenAI</td></tr>
+    <tr><td>Fecha de la transacci&oacute;n</td></tr><tr><td>2026-12-03 15:42:46</td></tr>
+    <tr><td>¿Tienes dudas? Escríbenos. Paga tu tarjeta antes del 15 y recibe $50.000 de cashback.</td></tr></table></body></html>`;
+  const plainRappi = gmail.htmlToText(rappiHtml);
+  ok(/Detalle de tu transacción: Monto \$17\.889,30 Método de pago \*3450/.test(plainRappi), 'El HTML del correo se convierte en texto legible', plainRappi.slice(0, 160));
+  const pr = parseBankEmail({ from: 'RappiCard <noreply@rappicard.co>', subject: 'RappiCard - Resumen de transacción', body: plainRappi }, ['rappicard.co']);
+  ok(pr && pr.kind === 'gasto' && pr.amount === 1788930 && pr.description === 'Compra en OpenAI', 'RappiCard: gasto de $17.889,30 en OpenAI', JSON.stringify(pr));
+  ok(pr && pr.last4 === '3450' && pr.date === '2026-12-03' && pr.time === '15:42', 'RappiCard: tarjeta *3450, fecha y hora de la transacción', JSON.stringify(pr));
+  ok(pr && pr.amount !== 5000000, 'La publicidad del final ($50.000 de cashback) no se confunde con el monto');
+  // Con la RappiCard registrada (últimos 4 = 3450), la compra se propone en esa tarjeta
+  const rc = db.prepare("INSERT INTO credit_cards (user_id, name, last4) VALUES (?, 'RappiCard', '3450')").run(u).lastInsertRowid;
+  db.prepare("INSERT INTO email_senders (user_id, sender, label) VALUES (?, 'rappicard.co', 'RappiCard')").run(u);
+  mails.r1 = ['RappiCard <noreply@rappicard.co>', '¡Hola, JAMES PESCA OROZCO! Realizaste una compra con tu RappiCard. Detalle de tu transacción: Monto $17.889,30 Método de pago *3450 No. de autorización 851972 Comercio', rappiHtml];
+  await gmail.syncUser(u, { days: 3 });
+  const rp = P('Compra en OpenAI%');
+  ok(rp && rp.card_id === rc && rp.amount === 1788930 && rp.date === '2026-12-03' && /Hora: 15:42/.test(rp.reason), 'La compra de RappiCard llega a la Bandeja en la tarjeta RappiCard', JSON.stringify(rp) + ' ' + JSON.stringify(db.prepare("SELECT description, amount, status, reason FROM proposed_movements ORDER BY id DESC LIMIT 2").all()));
+  ok(!db.prepare("SELECT 1 FROM proposed_movements WHERE reason LIKE '%Escríbenos%' OR description LIKE '%Escríbenos%'").get(), 'El cuerpo del correo no se guarda');
+}
+
+// ---------- Bancolombia real: "Transferiste … desde tu cuenta *1311 a la cuenta *91276080470"
+{
+  const bcHtml = `<html><body><table><tr><td><img alt="Logo Bancolombia"></td></tr><tr><td><img alt="yellow-icon"><h2>¡Listo!</h2><p>Todo salió bien con tus movimientos</p></td></tr>
+    <tr><td><p>Bancolombia: Transferiste $1,700,000 desde tu cuenta *1311 a la cuenta *91276080470 el 30/11/2026 a las 15:16. ¿Dudas? Llamanos al 018000931987. Estamos cerca.</p></td></tr>
+    <tr><td><img alt="icon1"> Tus gastos tienen nombre. Asigna una categoría a todos tus movimientos. Ahora puedes hacerlo con Día a Día, en la app Mi Bancolombia. Gana hasta $500.000 en premios.</td></tr>
+    <tr><td><a href="https://tracking-us.ayn.notificacionesbancolombia.com/x">DESCUBRIR MÁS</a></td></tr>
+    <tr><td>Tu seguridad es nuestra prioridad: Cuida tu usuario, clave, número de tarjeta de crédito, fecha de vencimiento y código de seguridad.</td></tr></table></body></html>`;
+  const bcText = gmail.htmlToText(bcHtml);
+  const pb = parseBankEmail({ from: 'alertasynotificaciones@ayn.notificacionesbancolombia.com', subject: 'Alertas y Notificaciones', body: bcText }, SENDERS);
+  ok(pb && pb.kind === 'gasto' && pb.amount === 170000000 && pb.date === '2026-11-30' && pb.time === '15:16', 'Bancolombia real: $1,700,000 el 30/11/2026 a las 15:16', JSON.stringify(pb));
+  ok(pb && pb.last4 === '1311' && pb.toLast4 === '0470' && pb.description === 'Transferencia a cuenta *0470', 'Origen *1311, destino *0470 y descripción clara', JSON.stringify(pb));
+  ok(pb && pb.amount !== 50000000, 'Los $500.000 de la publicidad no se confunden con el valor');
+  const c1311 = db.prepare("INSERT INTO containers (user_id, bank_id, kind, name, last4) VALUES (?, ?, 'bolsillo', 'Ahorros 1311', '1311')").run(u, bank).lastInsertRowid;
+  mails.b1 = ['alertasynotificaciones@ayn.notificacionesbancolombia.com', 'Bancolombia: Transferiste $1,700,000 desde tu cuenta *1311 a la cuenta *91276080470 el 30/11/2026 a las 15:16.', bcHtml];
+  await gmail.syncUser(u, { days: 3 });
+  const tb = P('Transferencia a cuenta *0470%');
+  ok(tb && tb.kind === 'gasto' && tb.container_from_id === c1311 && tb.container_to_id === null && tb.amount === 170000000, 'A una cuenta de otra persona: gasto que sale de *1311', JSON.stringify(tb));
+  // Si la cuenta de destino también es tuya, es un movimiento entre cuentas
+  const c0470 = db.prepare("INSERT INTO containers (user_id, bank_id, kind, name, last4) VALUES (?, ?, 'bolsillo', 'Cuenta Davivienda', '0470')").run(u, bank).lastInsertRowid;
+  mails.b2 = ['alertasynotificaciones@ayn.notificacionesbancolombia.com', 'Bancolombia: Transferiste $250,000 desde tu cuenta *1311 a la cuenta *91276080470 el 01/12/2026 a las 09:00.',
+    bcHtml.replace('$1,700,000', '$250,000').replace('30/11/2026 a las 15:16', '01/12/2026 a las 09:00')];
+  await gmail.syncUser(u, { days: 3 });
+  const own = db.prepare("SELECT * FROM proposed_movements WHERE user_id = ? AND amount = 25000000 ORDER BY id DESC").get(u);
+  ok(own && own.kind === 'transferencia' && own.container_from_id === c1311 && own.container_to_id === c0470 && /movimiento entre cuentas/.test(own.reason), 'A otra cuenta tuya: movimiento entre cuentas (no gasto)', JSON.stringify(own));
+}
+
+// ---------- Bancolombia: compra con tarjeta de crédito ("Compraste COP1.628.058,00 en FACEBK *DCEWGENQ94 con tu T.Cred *3396")
+{
+  const ccText = 'Bancolombia: Compraste COP1.628.058,00 en FACEBK *DCEWGENQ94 con tu T.Cred *3396, el 27/11/2026 a las 15:51. Si tienes dudas, encuentranos aqui: 6045109095 o 018000931987. Estamos cerca.';
+  const ccHtml = `<html><body><p>¡Listo! Todo salió bien con tus movimientos</p><p>${ccText}</p><p>Controla tu dinero y gestiona tus gastos. Usa Día a Día en la app Bancolombia. Conoce cuánto gastas en compras todos los meses.</p></body></html>`;
+  const pc = parseBankEmail({ from: 'Alertas y Notificaciones <alertasynotificaciones@an.notificacionesbancolombia.com>', subject: 'Alertas y Notificaciones', body: gmail.htmlToText(ccHtml) }, SENDERS);
+  ok(pc && pc.kind === 'gasto' && pc.amount === 162805800 && pc.date === '2026-11-27' && pc.time === '15:51', 'Compra con T.Cred: COP1.628.058,00 el 27/11/2026 15:51', JSON.stringify(pc));
+  ok(pc && pc.description === 'Compra en FACEBK' && pc.last4 === '3396' && pc.creditCard, 'Comercio sin código de referencia y tarjeta de crédito *3396', JSON.stringify(pc));
+  // Sin la tarjeta registrada: no se descuenta de ninguna cuenta y se avisa
+  mails.c1 = ['Alertas y Notificaciones <alertasynotificaciones@an.notificacionesbancolombia.com>', ccText, ccHtml];
+  await gmail.syncUser(u, { days: 3 });
+  const p1 = db.prepare("SELECT * FROM proposed_movements WHERE user_id = ? AND amount = 162805800").get(u);
+  ok(p1 && p1.card_id === null && p1.container_from_id === null && /créala en Tarjetas/.test(p1.reason), 'Tarjeta de crédito no registrada: no se toma de una cuenta y se avisa', JSON.stringify(p1));
+  // Con la tarjeta registrada (*3396) se propone en esa tarjeta
+  const t3396 = db.prepare("INSERT INTO credit_cards (user_id, name, last4) VALUES (?, 'Mastercard Bancolombia', '3396')").run(u).lastInsertRowid;
+  mails.c2 = ['Alertas y Notificaciones <alertasynotificaciones@an.notificacionesbancolombia.com>', ccText.replace('1.628.058,00', '99.900,00'), ccHtml.replace('1.628.058,00', '99.900,00')];
+  await gmail.syncUser(u, { days: 3 });
+  const p2 = db.prepare("SELECT * FROM proposed_movements WHERE user_id = ? AND amount = 9990000").get(u);
+  ok(p2 && p2.card_id === t3396 && p2.container_from_id === null, 'Con la tarjeta *3396 registrada, la compra va a esa tarjeta', JSON.stringify(p2));
+}
 
 // ---------- Ver el correo dentro de la app
 ok(a && a.email_link === 'https://mail.google.com/mail/u/correo%40gmail.com/#all/m1', 'El enlace abre ese correo en la cuenta correcta de Gmail', a && a.email_link);
