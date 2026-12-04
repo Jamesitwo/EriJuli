@@ -108,7 +108,7 @@
           <option value="">Ninguno de la lista</option>
           <% let lastGroup = null; fixedInstances.forEach(function (f) { const group = f.other_period ? 'Atrasados (' + (f.period_label || 'periodo anterior') + ')' : 'Pendientes de este periodo'; %>
             <% if (group !== lastGroup) { if (lastGroup !== null) { %></optgroup><% } %><optgroup label="<%= group %>"><% lastGroup = group; } %>
-            <option value="<%= f.id %>" data-amount="<%= f.amount %>" data-description="<%= f.description %>" data-category="<%= f.category_id || '' %>" data-container="<%= f.container_id || '' %>" data-method="<%= f.payment_method || '' %>" <%= fixedSel === String(f.id) ? 'selected' : '' %>>
+            <option value="<%= f.id %>" data-amount="<%= f.amount %>" data-description="<%= f.description %>" data-category="<%= f.category_id || '' %>" data-container="<%= f.card_id ? 'tarjeta:' + f.card_id : (f.container_id || '') %>" data-method="<%= f.payment_method || '' %>" <%= fixedSel === String(f.id) ? 'selected' : '' %>>
               <%= f.description %> · <%= formatMoney(f.amount, currency) %><%= f.due_date ? ' · vence el ' + Number(String(f.due_date).slice(8, 10)) : '' %><%= f.status === 'pagado' ? ' (este)' : '' %>
             </option>
           <% }); if (lastGroup !== null) { %></optgroup><% } %>

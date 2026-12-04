@@ -25,6 +25,12 @@ function migrate(db) {
   // Últimos 4 dígitos de la cuenta, para reconocerla en los correos del banco (RC-06, RC-21)
   addColumn(db, 'containers', 'last4', "TEXT NOT NULL DEFAULT ''");
 
+  // --- Gastos fijos pagados con tarjeta de crédito y cobro automático
+  addColumn(db, 'fixed_expenses', 'card_id', 'INTEGER REFERENCES credit_cards(id) ON DELETE SET NULL');
+  addColumn(db, 'fixed_expenses', 'auto_pay', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn(db, 'fixed_expenses', 'auto_since', 'TEXT'); // desde qué fecha se registran solos (no toca cobros anteriores)
+  addColumn(db, 'fixed_instances', 'auto_skip', 'INTEGER NOT NULL DEFAULT 0'); // la persona deshizo el cobro automático: no repetirlo
+
   // --- Revisión automática de Gmail (cada cuánto, y cómo le fue a la última)
   addColumn(db, 'gmail_connections', 'auto_minutes', 'INTEGER NOT NULL DEFAULT 30'); // 0 = solo manual
   addColumn(db, 'gmail_connections', 'last_sync_at', 'TEXT');

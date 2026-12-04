@@ -1,4 +1,15 @@
-<% const currency = user.currency; %>
+<% const currency = user.currency;
+   const sourceOptions = function (selected) {
+     let html = '';
+     containers.forEach(function (c) { html += '<option value="' + c.id + '"' + (String(selected) === String(c.id) ? ' selected' : '') + '>' + esc(c.bank_name) + ' · ' + esc(c.name) + '</option>'; });
+     if (cards.length) {
+       html += '<optgroup label="Tarjetas de crédito">';
+       cards.forEach(function (k) { const v = 'tarjeta:' + k.id; html += '<option value="' + v + '"' + (String(selected) === v ? ' selected' : '') + '>Tarjeta · ' + esc(k.name) + (k.last4 ? ' •••• ' + esc(k.last4) : '') + '</option>'; });
+       html += '</optgroup>';
+     }
+     return html;
+   };
+   const esc = function (t) { return String(t || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }; %>
 <div class="hero hero-sm">
   <div class="hero-label">Gastos fijos de <%= selected.label %></div>
   <div class="hero-amount"><%= formatMoney(paid.total + pending.total, currency) %></div>
@@ -33,7 +44,8 @@
             <small class="muted">
               Vence <%= dates.formatDate(fi.due_date) %>
               <% if (fi.category_name) { %> · <%= fi.category_name %><% } %>
-              <% if (fi.payment_method) { %> · <%= fi.payment_method %><% } %>
+              <% if (fi.card_name) { %> · Tarjeta <%= fi.card_name %><% } else if (fi.payment_method) { %> · <%= fi.payment_method %><% } %>
+              <% if (fi.auto_pay && fi.status !== 'pagado') { %> · <span class="badge badge-correo">Cobro automático</span><% } %>
             </small>
           </div>
           <strong class="<%= fi.status === 'pagado' ? 'text-success' : '' %>"><%= formatMoney(fi.amount, currency) %></strong>
@@ -54,9 +66,7 @@
               <div class="field">
                 <label>Salió de</label>
                 <select name="container_id" required>
-                  <% containers.forEach(function (c) { %>
-                    <option value="<%= c.id %>" <%= c.name === fi.container_name ? 'selected' : '' %>><%= c.bank_name %> · <%= c.name %></option>
-                  <% }) %>
+                  <%- sourceOptions(fi.card_id ? 'tarjeta:' + fi.card_id : fi.container_id) %>
                 </select>
               </div>
               <div class="field">
@@ -83,7 +93,7 @@
         <summary>
           <span>
             <strong><%= f.description %></strong>
-            <small class="muted">día <%= f.due_day %> · <%= f.frequency %> · <%= f.category_name || 'Sin categoría' %> · <%= f.container_name || 'Sin cuenta' %></small>
+            <small class="muted">día <%= f.due_day %> · <%= f.frequency %> · <%= f.category_name || 'Sin categoría' %> · <%= f.card_name ? 'Tarjeta ' + f.card_name : (f.container_name || 'Sin cuenta') %><% if (f.auto_pay) { %> · <span class="badge badge-correo">Cobro automático</span><% } %></small>
           </span>
           <span class="flex-between">
             <strong><%= formatMoney(f.amount, currency) %></strong>
@@ -120,12 +130,11 @@
               <label>Salen de</label>
               <select name="container_id">
                 <option value="">Elegir al pagar</option>
-                <% containers.forEach(function (c) { %>
-                  <option value="<%= c.id %>" <%= f.container_id === c.id ? 'selected' : '' %>><%= c.bank_name %> · <%= c.name %></option>
-                <% }) %>
+                <%- sourceOptions(f.card_id ? 'tarjeta:' + f.card_id : f.container_id) %>
               </select>
             </div>
           </div>
+          <label class="check"><input type="checkbox" name="auto_pay" value="1" <%= f.auto_pay ? 'checked' : '' %>> <span><strong>Cobro automático</strong> (débito automático o cargo a la tarjeta): se registra solo el día que vence.</span></label>
           <div class="field">
             <label>Medio de pago</label>
             <input name="payment_method" value="<%= f.payment_method || '' %>" placeholder="Ej. Tarjeta débito">
@@ -176,9 +185,7 @@
           <label for="f-cont">Salen de</label>
           <select id="f-cont" name="container_id">
             <option value="">Elegir al pagar</option>
-            <% containers.forEach(function (c) { %>
-              <option value="<%= c.id %>"><%= c.bank_name %> · <%= c.name %></option>
-            <% }) %>
+            <%- sourceOptions('') %>
           </select>
         </div>
       </div>
@@ -195,6 +202,8 @@
           </select>
         </div>
       </div>
+      <label class="check"><input type="checkbox" name="auto_pay" value="1"> <span><strong>Cobro automático</strong> (débito automático o cargo a la tarjeta): el día que vence se registra solo y te avisamos. Solo aplica a los cobros desde hoy.</span></label>
+      <% if (!cards.length) { %><p class="muted"><small>¿Se carga a una tarjeta de crédito? Agrégala primero en <a href="/tarjetas">Tarjetas</a> para elegirla aquí.</small></p><% } %>
       <button class="btn btn-primary" type="submit">Crear gasto fijo</button>
     </form>
   </details>

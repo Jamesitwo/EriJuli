@@ -131,7 +131,7 @@
             · <%= t.category_name || (t.kind === 'transferencia' ? (t.from_name || '') + ' → ' + (t.to_name || '') : 'Sin categoría') %>
             <% if (t.expense_type === 'extra') { %> · <span class="badge badge-warning">extra</span><% } %>
             <% if (t.expense_type === 'fijo') { %> · <span class="badge">fijo</span><% } %>
-            <% if (t.origin !== 'manual') { %> · <span class="badge"><%= t.origin %></span><% } %>
+            <% if (t.origin !== 'manual') { %> · <span class="badge"><%= ({ email: 'correo', import: 'importado', automatico: 'automático' })[t.origin] || t.origin %></span><% } %>
           </small>
         </a>
         <span class="tx-amount <%= t.kind %>">

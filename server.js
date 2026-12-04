@@ -93,6 +93,7 @@ require('./src/services/backup').scheduleBackups();
 // Notificaciones en el celular: revisa alertas cada hora
 require('./src/services/push').scheduleAlerts();
 require('./src/services/gmailAuto').scheduleGmailSync(); // revisa el correo del banco solo
+require('./src/services/fixedAuto').scheduleAutoPay(); // registra los gastos fijos con cobro automático
 
 // Rutas protegidas
 const protectedRoutes = [

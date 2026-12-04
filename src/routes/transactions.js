@@ -23,7 +23,7 @@ function fixedOptions(user, currentId = null) {
   if (!user) return [];
   const period = ensurePeriod(user);
   return db.prepare(`
-    SELECT fi.id, fi.description, fi.amount, fi.due_date, fi.status, fi.period_id, fe.category_id, fe.container_id, fe.payment_method,
+    SELECT fi.id, fi.description, fi.amount, fi.due_date, fi.status, fi.period_id, fe.category_id, fe.container_id, fe.card_id, fe.payment_method,
       p.label AS period_label, (fi.period_id <> ?) AS other_period
     FROM fixed_instances fi
     LEFT JOIN fixed_expenses fe ON fe.id = fi.fixed_expense_id
@@ -156,7 +156,7 @@ function markFixedPaid(instanceId, transactionId, date, amount) {
 }
 
 function releaseFixed(instanceId) {
-  db.prepare(`UPDATE fixed_instances SET status = 'pendiente', paid_date = NULL, transaction_id = NULL,
+  db.prepare(`UPDATE fixed_instances SET status = 'pendiente', paid_date = NULL, transaction_id = NULL, auto_skip = 1,
     amount = COALESCE((SELECT fe.amount FROM fixed_expenses fe WHERE fe.id = fixed_instances.fixed_expense_id), amount) WHERE id = ?`).run(instanceId);
 }
 
@@ -239,7 +239,7 @@ router.post('/movimientos/:id/eliminar', (req, res) => {
   attachments.removeForTransaction(req.user.id, tx.id);
   db.prepare('DELETE FROM transactions WHERE id = ?').run(tx.id);
   if (tx.fixed_instance_id) {
-    db.prepare(`UPDATE fixed_instances SET status = 'pendiente', paid_date = NULL, transaction_id = NULL WHERE id = ?`).run(tx.fixed_instance_id);
+    db.prepare(`UPDATE fixed_instances SET status = 'pendiente', paid_date = NULL, transaction_id = NULL, auto_skip = 1 WHERE id = ?`).run(tx.fixed_instance_id);
   }
   log(req.user.id, 'transaction', tx.id, 'eliminar', `${tx.description} · ${formatMoney(tx.amount, req.user.currency)}`);
   setFlash(req, 'success', 'Movimiento eliminado y saldos corregidos.');

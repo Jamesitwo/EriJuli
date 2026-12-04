@@ -34,6 +34,16 @@ function requireAuth(req, res, next) {
     if (req.xhr || (req.headers.accept || '').includes('application/json')) return res.status(423).json({ locked: true });
     return res.redirect('/bloqueo');
   }
+  // Cobros automáticos de gastos fijos que ya vencieron (a lo sumo cada 10 minutos por sesión)
+  if (!req.session.locked && req.method === 'GET' && Date.now() - (req.session.autoPayAt || 0) > 10 * 60000) {
+    req.session.autoPayAt = Date.now();
+    try {
+      const done = require('./services/fixedAuto').runForUser(user);
+      if (done.length && !req.session.flash) {
+        req.session.flash = { type: 'info', text: done.length === 1 ? `Se registró el cobro automático de "${done[0].description}".` : `Se registraron ${done.length} cobros automáticos de gastos fijos.` };
+      }
+    } catch (e) { console.error('Cobros automáticos:', e.message); }
+  }
   // Contador de la bandeja de Gmail para la navegación
   try {
     res.locals.inboxCount = db.prepare("SELECT COUNT(*) AS n FROM proposed_movements WHERE user_id = ? AND status IN ('propuesto','sin_procesar')").get(user.id).n;

@@ -448,6 +448,44 @@ try {
     r = await get(p); ok(r.status === 200 && !/Algo salió mal/.test(r.text), 'Página ' + p, r.status);
   }
 
+  // ----- Gastos fijos con tarjeta de crédito y cobro automático
+  { const run3 = (sql, ...a) => { const d = new DatabaseSync(DB); try { return d.prepare(sql).run(...a); } finally { d.close(); } };
+    const forceAuto = () => { const d = new DatabaseSync(DB); for (const row of d.prepare('SELECT sid, sess FROM sessions').all()) { const o = JSON.parse(row.sess); if (o.userId === U) { o.autoPayAt = 0; d.prepare('UPDATE sessions SET sess = ? WHERE sid = ?').run(JSON.stringify(o), row.sid); } } d.close(); };
+    const hoyDia = Number(dates0().slice(8, 10));
+    await get('/gastos-fijos');
+    r = await get('/gastos-fijos'); ok(new RegExp('value="tarjeta:' + card.id + '"').test(r.text), 'Las tarjetas aparecen en "Salen de"');
+    const deudaAntes = one("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE card_id = ? AND kind = 'gasto'", card.id).s;
+    const cuentaAntesNf = bal(cuenta.id);
+    await step('Fijo con tarjeta y cobro automático', '/gastos-fijos', { description: 'Netflix', amount: '38.900', due_day: String(hoyDia), frequency: 'mensual', container_id: 'tarjeta:' + card.id, auto_pay: '1' });
+    const nf = one("SELECT * FROM fixed_expenses WHERE description = 'Netflix'");
+    ok(nf && nf.card_id === card.id && nf.container_id === null && nf.auto_pay === 1 && nf.auto_since === dates0(), 'Guarda la tarjeta y el cobro automático', JSON.stringify(nf));
+    const nfi = one('SELECT * FROM fixed_instances WHERE fixed_expense_id = ? ORDER BY id DESC', nf.id);
+    const nft = nfi && one('SELECT * FROM transactions WHERE id = ?', nfi.transaction_id);
+    ok(nfi && nfi.status === 'pagado' && nft && nft.card_id === card.id && nft.container_from_id === null && nft.origin === 'automatico' && nft.expense_type === 'fijo', 'El día que vence se registra solo, cargado a la tarjeta', JSON.stringify(nft));
+    ok(one("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE card_id = ? AND kind = 'gasto'", card.id).s === deudaAntes + 3890000 && bal(cuenta.id) === cuentaAntesNf, 'Suma a la deuda de la tarjeta sin tocar la cuenta');
+    r = await get('/movimientos?q=Netflix'); ok(/automático/.test(r.text), 'El movimiento se ve como automático');
+    forceAuto(); await get('/');
+    ok(one('SELECT COUNT(*) n FROM transactions WHERE fixed_instance_id = ?', nfi.id).n === 1, 'No se registra dos veces');
+    await step('Deshacer el cobro automático', `/gastos-fijos/instancia/${nfi.id}/despagar`, {});
+    forceAuto(); await get('/');
+    ok(one('SELECT status FROM fixed_instances WHERE id = ?', nfi.id).status === 'pendiente', 'Si lo deshaces, no se vuelve a registrar solo');
+    await get('/gastos-fijos');
+    await step('Pagarlo a mano con la tarjeta', `/gastos-fijos/instancia/${nfi.id}/pagar`, { container_id: 'tarjeta:' + card.id, date: dates0() });
+    ok(one('SELECT card_id FROM transactions WHERE fixed_instance_id = ?', nfi.id).card_id === card.id, 'Marcar como pagado con tarjeta');
+    if (hoyDia > 1) {
+      await get('/gastos-fijos');
+      await step('Fijo automático que ya venció antes de activarlo', '/gastos-fijos', { description: 'Gym auto', amount: '70.000', due_day: String(hoyDia - 1), frequency: 'mensual', container_id: String(cuenta.id), auto_pay: '1' });
+      forceAuto(); await get('/');
+      const gi = one("SELECT fi.status FROM fixed_instances fi JOIN fixed_expenses fe ON fe.id = fi.fixed_expense_id WHERE fe.description = 'Gym auto'");
+      ok(gi && gi.status === 'pendiente', 'No registra solo cobros anteriores a activarlo');
+    }
+    await get('/gastos-fijos');
+    r = await post('/gastos-fijos', { description: 'Sin origen', amount: '10.000', due_day: '3', frequency: 'mensual', container_id: '', auto_pay: '1' });
+    ok(/^error/.test(await flashOf(r.loc)) && !one("SELECT 1 FROM fixed_expenses WHERE description = 'Sin origen'"), 'Cobro automático exige cuenta o tarjeta');
+    // limpiar para no afectar las demás pruebas
+    for (const d of ['Netflix', 'Gym auto']) { const f = one('SELECT id FROM fixed_expenses WHERE description = ?', d); if (f) { run3('DELETE FROM transactions WHERE fixed_instance_id IN (SELECT id FROM fixed_instances WHERE fixed_expense_id = ?)', f.id); run3('DELETE FROM fixed_instances WHERE fixed_expense_id = ?', f.id); run3('DELETE FROM fixed_expenses WHERE id = ?', f.id); } }
+  }
+
   // ----- Rendimiento: lista por páginas y compresión
   { const run2 = (sql, ...a) => { const d = new DatabaseSync(DB); try { return d.prepare(sql).run(...a); } finally { d.close(); } };
     const d = new DatabaseSync(DB); d.exec('BEGIN');

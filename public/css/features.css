@@ -219,3 +219,4 @@ select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .auto-sync-form select { width: 100%; }
 #field-fixed[hidden] { display: none !important; }
 #fixed_instance_id { text-overflow: ellipsis; }
+.fixed-item small .badge { display: inline-block; width: auto; white-space: nowrap; }
