@@ -12,7 +12,7 @@ const { parseAmount, formatMoney } = require('../utils/money');
 const { todayISO, formatDate } = require('../utils/dates');
 const { ensurePeriod } = require('../services/periods');
 const { log } = require('../services/audit');
-const { gmailStatus, listSenders } = require('../services/gmail');
+const { gmailStatus, listSenders, listIgnores, normText } = require('../services/gmail');
 
 const router = express.Router();
 
@@ -41,57 +41,101 @@ router.get('/bandeja', (req, res) => {
     sources: db.prepare('SELECT * FROM income_sources WHERE user_id = ? AND archived = 0 ORDER BY name').all(req.user.id),
     cards: db.prepare('SELECT * FROM credit_cards WHERE user_id = ? AND archived = 0 ORDER BY name').all(req.user.id),
     pushCount: db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?').get(req.user.id).n,
+    ignores: listIgnores(req.user.id),
   });
 });
 
 // Aceptar propuesta: crea el movimiento real y lo marca como aceptado
+/**
+ * Acepta una propuesta: crea el movimiento real y la marca como aceptada.
+ * "input" trae lo que la persona cambió en el formulario; en la aprobación masiva va vacío (se usa lo propuesto).
+ * Devuelve { txId, amount } o { error }.
+ */
+function acceptProposal(user, p, input = {}) {
+  if (p.status !== 'propuesto' && p.status !== 'sin_procesar') return { error: 'Esa propuesta ya fue revisada.' };
+  const amount = parseAmount(input.amount) || p.amount;
+  if (!amount || amount <= 0) return { error: 'Falta el valor.' };
+  const kind = ['ingreso', 'gasto', 'transferencia'].includes(input.kind) ? input.kind : p.kind;
+  const date = input.date || p.date || todayISO();
+  let fromId = input.container_from_id || p.container_from_id;
+  const toId = input.container_to_id || p.container_to_id;
+  // Compra con tarjeta de crédito: "tarjeta:ID" (o la tarjeta que reconoció el correo)
+  let card = null;
+  const cardRef = String(input.container_from_id || (p.card_id && !input.container_from_id ? 'tarjeta:' + p.card_id : ''));
+  if (cardRef.startsWith('tarjeta:') && kind !== 'ingreso') {
+    card = db.prepare('SELECT * FROM credit_cards WHERE user_id = ? AND id = ?').get(user.id, cardRef.slice(8)) || null;
+    fromId = null;
+  } else if (cardRef.startsWith('tarjeta:')) fromId = null;
+  if (card && kind !== 'gasto') return { error: 'Con una tarjeta de crédito solo se registran compras (gastos).' };
+
+  const from = fromId ? db.prepare('SELECT * FROM containers WHERE user_id = ? AND id = ?').get(user.id, fromId) : null;
+  const to = toId ? db.prepare('SELECT * FROM containers WHERE user_id = ? AND id = ?').get(user.id, toId) : null;
+  if ((kind === 'gasto' && !from && !card) || (kind === 'transferencia' && !from)) return { error: 'Falta elegir de qué cuenta, bolsillo o tarjeta salió el dinero.' };
+  if ((kind === 'ingreso' || kind === 'transferencia') && !to) return { error: 'Falta elegir a qué cuenta o bolsillo entra el dinero.' };
+
+  const categoryId = input.category_id !== undefined && input.category_id !== '' ? input.category_id : (p.category_id || null);
+  const period = ensurePeriod(user, date);
+  return db.tx(() => {
+    const info = db.prepare(`INSERT INTO transactions
+      (user_id, kind, amount, date, description, category_id, income_source_id, container_from_id, container_to_id, card_id, expense_type, period_id, origin, email_link, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'variable', ?, 'email', ?, ?)`)
+      .run(user.id, kind, amount, date,
+        String(input.description || p.description || 'Movimiento desde correo').trim(),
+        categoryId,
+        kind === 'ingreso' ? (input.income_source_id || p.income_source_id || null) : null,
+        kind === 'ingreso' || card ? null : from.id, kind === 'gasto' ? null : to.id, card ? card.id : null,
+        period.id, p.email_link || '', String(input.notes || '').trim());
+    db.prepare(`UPDATE proposed_movements SET status = 'aceptado', transaction_id = ?, category_id = ?, container_from_id = ?, container_to_id = ?, card_id = ? WHERE id = ?`)
+      .run(info.lastInsertRowid, categoryId, kind === 'ingreso' || card ? null : from.id, kind === 'gasto' ? null : to.id, card ? card.id : null, p.id);
+    // Aprendizaje (RC-09): si se pidió, guarda la regla "este comercio → esta categoría y cuenta"
+    const merchant = (p.description || '').trim();
+    if (merchant && input.learn_rule) {
+      db.prepare(`INSERT INTO email_rules (user_id, merchant_pattern, kind, category_id, income_source_id, container_from_id, container_to_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`)
+        .run(user.id, merchant.slice(0, 80), kind, input.category_id || null, input.income_source_id || null,
+          kind === 'ingreso' || card ? null : from.id, kind === 'gasto' ? null : to.id);
+    }
+    log(user.id, 'transaction', info.lastInsertRowid, 'aceptar propuesta', `${p.description} · ${formatMoney(amount, user.currency)}`);
+    return { txId: info.lastInsertRowid, amount };
+  });
+}
+
 router.post('/bandeja/:id/aceptar', (req, res) => {
   const p = db.prepare('SELECT * FROM proposed_movements WHERE user_id = ? AND id = ?').get(req.user.id, req.params.id);
   if (!p) return res.redirect('/bandeja');
-  const amount = parseAmount(req.body.amount) || p.amount;
-  const kind = ['ingreso', 'gasto', 'transferencia'].includes(req.body.kind) ? req.body.kind : p.kind;
-  const date = req.body.date || p.date || todayISO();
-  let fromId = req.body.container_from_id || p.container_from_id;
-  const toId = req.body.container_to_id || p.container_to_id;
-  // Compra con tarjeta de crédito: "tarjeta:ID" (o la tarjeta que reconoció el correo)
-  let card = null;
-  const cardRef = String(req.body.container_from_id || (p.card_id && !req.body.container_from_id ? 'tarjeta:' + p.card_id : ''));
-  if (cardRef.startsWith('tarjeta:') && kind !== 'ingreso') {
-    card = db.prepare('SELECT * FROM credit_cards WHERE user_id = ? AND id = ?').get(req.user.id, cardRef.slice(8)) || null;
-    fromId = null;
-  } else if (cardRef.startsWith('tarjeta:')) fromId = null;
-  if (card && kind !== 'gasto') { setFlash(req, 'error', 'Con una tarjeta de crédito solo se registran compras (gastos).'); return res.redirect('/bandeja'); }
+  const r = acceptProposal(req.user, p, req.body);
+  if (r.error) { setFlash(req, 'error', r.error); return res.redirect('/bandeja'); }
+  setFlash(req, 'success', `Movimiento aceptado: ${formatMoney(r.amount, req.user.currency)}.`);
+  res.redirect('/bandeja');
+});
 
-  const from = fromId ? db.prepare('SELECT * FROM containers WHERE user_id = ? AND id = ?').get(req.user.id, fromId) : null;
-  const to = toId ? db.prepare('SELECT * FROM containers WHERE user_id = ? AND id = ?').get(req.user.id, toId) : null;
-  if ((kind === 'gasto' && !from && !card) || (kind === 'transferencia' && !from)) { setFlash(req, 'error', 'Elige de qué cuenta o bolsillo salió el dinero.'); return res.redirect('/bandeja'); }
-  if ((kind === 'ingreso' || kind === 'transferencia') && !to) { setFlash(req, 'error', 'Elige a qué cuenta o bolsillo entra el dinero.'); return res.redirect('/bandeja'); }
-
-  const period = ensurePeriod(req.user, date);
-  const info = db.prepare(`INSERT INTO transactions
-    (user_id, kind, amount, date, description, category_id, income_source_id, container_from_id, container_to_id, card_id, expense_type, period_id, origin, email_link, notes)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'variable', ?, 'email', ?, ?)`)
-    .run(req.user.id, kind, amount, date,
-      String(req.body.description || p.description || 'Movimiento desde correo').trim(),
-      req.body.category_id || p.category_id || null,
-      kind === 'ingreso' ? (req.body.income_source_id || p.income_source_id || null) : null,
-      kind === 'ingreso' || card ? null : from.id, kind === 'gasto' ? null : to.id, card ? card.id : null,
-      period.id, p.email_link || '', String(req.body.notes || '').trim());
-
-  db.prepare(`UPDATE proposed_movements SET status = 'aceptado', transaction_id = ?, category_id = ?, container_from_id = ?, container_to_id = ?, card_id = ? WHERE id = ?`)
-    .run(info.lastInsertRowid, req.body.category_id || p.category_id || null, kind === 'ingreso' || card ? null : from.id, kind === 'gasto' ? null : to.id, card ? card.id : null, p.id);
-
-  // Aprendizaje (RC-09): si el correo trae comercio/remitente, guarda la regla para la próxima
-  const merchant = (p.description || '').trim();
-  if (merchant && req.body.learn_rule) {
-    db.prepare(`INSERT INTO email_rules (user_id, merchant_pattern, kind, category_id, income_source_id, container_from_id, container_to_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .run(req.user.id, merchant.slice(0, 80), kind, req.body.category_id || null, req.body.income_source_id || null,
-        kind === 'ingreso' || card ? null : from.id, kind === 'gasto' ? null : to.id);
+// Aprobar o descartar varias propuestas a la vez (con lo que propuso la app)
+router.post('/bandeja/masivo', (req, res) => {
+  const ids = [].concat(req.body.ids || []).map(Number).filter(Boolean);
+  const action = req.body.accion === 'descartar' ? 'descartar' : 'aceptar';
+  if (!ids.length) { setFlash(req, 'error', 'Selecciona al menos una propuesta.'); return res.redirect('/bandeja'); }
+  let done = 0, total = 0;
+  const skipped = [];
+  for (const id of ids) {
+    const p = db.prepare('SELECT * FROM proposed_movements WHERE user_id = ? AND id = ?').get(req.user.id, id);
+    if (!p || !['propuesto', 'sin_procesar'].includes(p.status)) continue;
+    if (action === 'descartar') {
+      db.prepare(`UPDATE proposed_movements SET status = 'descartado' WHERE id = ?`).run(p.id);
+      log(req.user.id, 'proposed_movement', p.id, 'descartar', p.description);
+      done++;
+      continue;
+    }
+    const r = acceptProposal(req.user, p, {});
+    if (r.error) skipped.push(`${p.description || 'Correo'}: ${r.error.replace(/^Falta/, 'falta')}`);
+    else { done++; total += r.amount; }
   }
-
-  log(req.user.id, 'transaction', info.lastInsertRowid, 'aceptar propuesta', `${p.description} · ${formatMoney(amount, req.user.currency)}`);
-  setFlash(req, 'success', `Movimiento aceptado: ${formatMoney(amount, req.user.currency)}.`);
+  if (action === 'descartar') setFlash(req, 'success', `${done} ${done === 1 ? 'propuesta descartada' : 'propuestas descartadas'}. No afectaron tus saldos.`);
+  else {
+    const msg = `${done} ${done === 1 ? 'movimiento aceptado' : 'movimientos aceptados'} (${formatMoney(total, req.user.currency)}).`;
+    setFlash(req, skipped.length ? 'warning' : 'success', skipped.length
+      ? `${msg} ${skipped.length} quedaron en la Bandeja para completarlos a mano: ${skipped.slice(0, 3).join(' | ')}${skipped.length > 3 ? ' …' : ''}`
+      : msg);
+  }
   res.redirect('/bandeja');
 });
 
@@ -101,6 +145,50 @@ router.post('/bandeja/:id/descartar', (req, res) => {
   db.prepare(`UPDATE proposed_movements SET status = 'descartado' WHERE id = ?`).run(p.id);
   log(req.user.id, 'proposed_movement', p.id, 'descartar', p.description);
   setFlash(req, 'success', 'Propuesta descartada. No afectó tus saldos.');
+  res.redirect('/bandeja');
+});
+
+// Ignorar correos como este: guarda la frase y descarta las propuestas pendientes que la tengan
+function addIgnore(req, pattern) {
+  const clean = String(pattern || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (normText(clean).length < 4) return { error: 'Escribe una frase de al menos 4 letras que aparezca en esos correos (ej. "factura programada").' };
+  db.prepare('INSERT OR IGNORE INTO email_ignores (user_id, pattern) VALUES (?, ?)').run(req.user.id, clean);
+  const pat = normText(clean);
+  let discarded = 0;
+  for (const p of db.prepare(`SELECT * FROM proposed_movements WHERE user_id = ? AND status IN ('propuesto','sin_procesar')`).all(req.user.id)) {
+    if ([p.description, p.hint, p.email_subject].some((v) => normText(v).includes(pat))) {
+      db.prepare(`UPDATE proposed_movements SET status = 'descartado' WHERE id = ?`).run(p.id);
+      discarded++;
+    }
+  }
+  log(req.user.id, 'email_ignore', null, 'ignorar correos', clean);
+  return { clean, discarded };
+}
+
+router.post('/bandeja/:id/ignorar', (req, res) => {
+  const p = db.prepare('SELECT * FROM proposed_movements WHERE user_id = ? AND id = ?').get(req.user.id, req.params.id);
+  if (!p) return res.redirect('/bandeja');
+  const r = addIgnore(req, req.body.pattern);
+  if (r.error) { setFlash(req, 'error', r.error); return res.redirect('/bandeja'); }
+  db.prepare(`UPDATE proposed_movements SET status = 'descartado' WHERE id = ? AND status IN ('propuesto','sin_procesar')`).run(p.id);
+  setFlash(req, 'success', `Listo: los correos con "${r.clean}" se ignorarán de ahora en adelante.${r.discarded > 1 ? ` Se descartaron ${r.discarded} propuestas que ya estaban en la Bandeja.` : ''}`);
+  res.redirect('/bandeja');
+});
+
+router.post('/bandeja/ignorados', (req, res) => {
+  const r = addIgnore(req, req.body.pattern);
+  if (r.error) { setFlash(req, 'error', r.error); return res.redirect('/bandeja'); }
+  setFlash(req, 'success', `Los correos con "${r.clean}" se ignorarán.${r.discarded ? ` Se descartaron ${r.discarded} propuestas pendientes.` : ''}`);
+  res.redirect('/bandeja');
+});
+
+router.post('/bandeja/ignorados/:id/eliminar', (req, res) => {
+  const i = db.prepare('SELECT * FROM email_ignores WHERE user_id = ? AND id = ?').get(req.user.id, req.params.id);
+  if (i) {
+    db.prepare('DELETE FROM email_ignores WHERE id = ?').run(i.id);
+    log(req.user.id, 'email_ignore', i.id, 'dejar de ignorar', i.pattern);
+    setFlash(req, 'success', `Los correos con "${i.pattern}" volverán a leerse (los nuevos que lleguen).`);
+  }
   res.redirect('/bandeja');
 });
 

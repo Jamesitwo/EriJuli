@@ -82,6 +82,15 @@ function migrate(db) {
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
   addColumn(db, 'processed_emails', 'connection_id', 'INTEGER'); // de qué cuenta de Gmail vino
+  // Correos que la persona decidió ignorar (ej. "factura programada"): no generan propuestas
+  db.exec(`CREATE TABLE IF NOT EXISTS email_ignores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    pattern TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (user_id, pattern)
+  )`);
+  addColumn(db, 'proposed_movements', 'hint', "TEXT NOT NULL DEFAULT ''"); // frase sugerida para "ignorar correos como este"
 
   // --- Revisión automática de Gmail (cada cuánto, y cómo le fue a la última)
   addColumn(db, 'gmail_connections', 'auto_minutes', 'INTEGER NOT NULL DEFAULT 30'); // 0 = solo manual

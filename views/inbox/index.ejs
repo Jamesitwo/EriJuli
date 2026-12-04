@@ -187,6 +187,29 @@
       <p class="muted">Si aún no está configurado en el servidor, registra los movimientos a mano o impórtalos por CSV.</p>
     </details>
   <% } %>
+  <% if (gmail.connected || ignores.length) { %>
+    <!-- Correos ignorados -->
+    <details class="mt-1" id="ignorados">
+      <summary class="link">Correos ignorados (<%= ignores.length %>)</summary>
+      <p class="muted mt-1">Los correos que contengan estas frases no generan propuestas (por ejemplo, avisos de "factura programada" que ya registras como gasto fijo).</p>
+      <div class="stack mt-1">
+        <% ignores.forEach(function (i) { %>
+          <div class="flex-between">
+            <span>“<%= i.pattern %>”</span>
+            <form method="post" action="/bandeja/ignorados/<%= i.id %>/eliminar">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <button class="btn btn-ghost btn-sm" type="submit">Quitar</button>
+            </form>
+          </div>
+        <% }) %>
+      </div>
+      <form method="post" action="/bandeja/ignorados" class="filter-grid mt-1">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <div class="field"><label for="ign-new">Frase</label><input id="ign-new" name="pattern" minlength="4" maxlength="80" required placeholder="factura programada"></div>
+        <div class="filter-actions"><button class="btn btn-ghost" type="submit">Ignorar</button></div>
+      </form>
+    </details>
+  <% } %>
 </section>
 
 <% if (!items.length) { %>
@@ -196,9 +219,20 @@
 <% } %>
 
 <% const senderName = function (v) { const m = /^\s*"?([^"<]+?)"?\s*</.exec(v || ''); return m ? m[1].trim() : String(v || '').replace(/^.*@/, ''); }; %>
+<%
+  // Lista para aprobar sin tocar nada: tiene valor y la cuenta o tarjeta que hace falta
+  const ready = function (p) {
+    if (p.status !== 'propuesto' || !(p.amount > 0)) return false;
+    if (p.kind === 'gasto') return Boolean(p.container_from_id || p.card_id);
+    if (p.kind === 'ingreso') return Boolean(p.container_to_id);
+    return Boolean(p.container_from_id && p.container_to_id);
+  };
+  const readyCount = items.filter(ready).length;
+%>
 <% items.forEach(function (p) { %>
   <section class="proposal">
     <div class="proposal-head">
+      <% if (items.length > 1) { %><input type="checkbox" class="bulk-pick" name="ids" value="<%= p.id %>" form="bulk-form" data-ready="<%= ready(p) ? 1 : 0 %>" aria-label="Seleccionar <%= p.description %>"><% } %>
       <span style="display:flex;gap:6px;align-items:center"><svg class="ic ic-sm"><use href="#i-mail"/></svg><span class="proposal-from"><%= p.status === 'sin_procesar' ? 'Sin procesar' : 'Propuesto' %><%= p.email_sender ? ' · ' + senderName(p.email_sender) : '' %></span></span>
       <% const mid = (/#[a-z]+\/([0-9a-f]{10,})\s*$/i.exec(p.email_link || '') || [])[1]; %>
       <% if (mid) { %><a href="/correo/<%= mid %>">Ver correo</a><% } else if (p.email_link) { %><a href="<%= p.email_link %>" target="_blank" rel="noopener">Ver correo</a><% } %>
@@ -214,6 +248,7 @@
       <% if (p.status === 'sin_procesar') { %> · <span class="badge badge-warning">sin procesar</span><% } %>
     </p>
     <% if (p.reason) { %><p class="muted"><small><%= p.reason %></small></p><% } %>
+    <% if (items.length > 1 && !ready(p) && p.status === 'propuesto') { %><p><span class="badge badge-warning">Falta elegir <%= p.kind === 'ingreso' ? 'a dónde entró' : 'de dónde salió' %></span></p><% } %>
     <form method="post" action="/bandeja/<%= p.id %>/aceptar" class="stack proposal-form" data-kind="<%= p.kind %>">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
       <div class="field-row">
@@ -278,9 +313,36 @@
       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
       <button class="btn btn-danger btn-block" type="submit">Descartar</button>
     </form>
+    <% if (p.email_sender) { %>
+    <details class="ignore-box">
+      <summary class="link">Ignorar correos como este</summary>
+      <form method="post" action="/bandeja/<%= p.id %>/ignorar" class="stack mt-1">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <div class="field">
+          <label>Ignorar los correos que digan</label>
+          <input name="pattern" required minlength="4" maxlength="80" value="<%= p.hint || (p.status === 'sin_procesar' ? '' : p.description) %>" placeholder="Ej. factura programada">
+          <small class="muted">Se descarta esta propuesta y, de ahora en adelante, la app no propondrá nada con los correos que contengan esa frase. Útil para avisos repetidos o pagos que ya llevas como gasto fijo.</small>
+        </div>
+        <button class="btn btn-ghost btn-sm" type="submit">Ignorar de ahora en adelante</button>
+      </form>
+    </details>
+    <% } %>
   </div>
   </section>
 <% }) %>
+<% if (items.length > 1) { %>
+<form method="post" action="/bandeja/masivo" id="bulk-form" class="card bulk-bar">
+  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+  <label class="check bulk-all"><input type="checkbox" id="bulk-all"> <span>Seleccionar todas las listas (<%= readyCount %>)</span></label>
+  <span class="muted bulk-count" id="bulk-count" aria-live="polite">Ninguna seleccionada</span>
+  <div class="bulk-actions">
+    <button class="btn btn-primary btn-sm" type="submit" name="accion" value="aceptar" id="bulk-accept" disabled>Aceptar seleccionadas</button>
+    <button class="btn btn-ghost btn-sm" type="submit" name="accion" value="descartar" id="bulk-discard" disabled data-confirm="¿Descartar las propuestas seleccionadas? No afectan tus saldos.">Descartar</button>
+  </div>
+  <small class="muted">Se aceptan tal como las propuso la app (valor, fecha, categoría y cuenta o tarjeta). Las que no tienen cuenta elegida se quedan para completarlas a mano.</small>
+</form>
+<% } %>
+
 
 <!-- Agregar propuesta manual -->
 <section class="card">

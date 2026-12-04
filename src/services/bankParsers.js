@@ -105,6 +105,13 @@ function classify(text) {
   else if (income && expense) kind = t.search(INCOME_VERBS) < t.search(EXPENSE_VERBS) ? 'ingreso' : 'gasto';
   if (!kind) return null;
 
+  // "informa pago Factura Programada EPM SERVICIOS P Ref 1446936 por $502.284,00 desde TC*3396"
+  const bill = /pago\s+(?:de\s+)?factura(\s+programada)?\s+(.+?)\s+(?:ref\b|referencia\b|por\s+\$|por\s+cop)/i.exec(text);
+  if (kind === 'gasto' && bill) {
+    const who = bill[2].replace(/\s+/g, ' ').trim();
+    return { kind, description: `Pago factura ${who}`, creditCard: /\btc\s*\*|t\.?\s?cred|tarjeta\s+de\s+credito/.test(t), hint: bill[1] ? 'factura programada' : `pago factura ${norm(who)}` };
+  }
+
   // RC-22: pago por QR a una llave → sin comercio ni categoría
   const llave = /\bllave\s+([0-9A-Za-z@._-]{4,})/.exec(text);
   if (kind === 'gasto' && llave) {
@@ -142,7 +149,7 @@ const labelRe = (l) => l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\
 /** El primer valor en pesos dentro de las 140 letras que siguen a la acción (pagaste, transferiste, recibiste…). */
 function actionAmount(text) {
   const t = norm(text);
-  const m = /(transferiste|pagaste|compraste|realizaste|recibiste|retiraste|enviaste|te\s+(?:enviaron|transfirieron|consignaron)|abono|consignacion|transferencia\s+recibida)/.exec(t);
+  const m = /(transferiste|pagaste|compraste|realizaste|recibiste|retiraste|enviaste|te\s+(?:enviaron|transfirieron|consignaron)|abono|consignacion|transferencia\s+recibida|informa\s+pago|pago\s+(?:de\s+)?factura)/.exec(t);
   if (!m) return null;
   const { moneyValues } = require('./receiptParser');
   const windowText = String(text).slice(m.index, m.index + 160);
@@ -238,6 +245,7 @@ function parseBankEmail(email, knownSenders = []) {
     last4: last4Of(text) || fields.last4 || extractLast4(text),
     toLast4: result.toLast4 || '',
     creditCard: Boolean(result.creditCard),
+    hint: result.hint || '',
     bank: template ? template.name : '',
   };
 }

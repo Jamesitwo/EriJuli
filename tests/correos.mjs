@@ -238,6 +238,31 @@ ok(gmail.listConnections(u).length === 1, 'Se puede desconectar solo una cuenta'
   ok(p2 && p2.card_id === t3396 && p2.container_from_id === null, 'Con la tarjeta *3396 registrada, la compra va a esa tarjeta', JSON.stringify(p2));
 }
 
+// ---------- "Bancolombia informa pago Factura Programada …": se entiende, se puede ignorar y no duplica gastos fijos
+{
+  const fpText = 'Bancolombia informa pago Factura Programada EPM SERVICIOS P Ref 1446936 por $502.284,00 desde TC*3396. 25/11/2026. Inquietudes 6045109095/018000931987.';
+  const fpHtml = `<html><body><p>${fpText}</p><p>Esto es un mensaje automático. Por favor, no contestes. Tu seguridad es nuestra prioridad. Nunca te pediremos tu usuario, clave del banco, número de tus tarjetas, fecha de vencimiento ni código de seguridad.</p><p>Vigilado Superintendencia Financiera de Colombia. En Bogotá (601) 343 0000, Medellín (604) 510 9000.</p></body></html>`;
+  const pf = parseBankEmail({ from: 'alertasynotificaciones@an.notificacionesbancolombia.com', subject: 'Alertas y Notificaciones', body: gmail.htmlToText(fpHtml) }, SENDERS);
+  ok(pf && pf.kind === 'gasto' && pf.amount === 50228400 && pf.date === '2026-11-25' && pf.description === 'Pago factura EPM SERVICIOS P' && pf.last4 === '3396' && pf.creditCard && pf.hint === 'factura programada', 'Factura programada: pago de $502.284 a EPM con TC*3396', JSON.stringify(pf));
+  // 1) Sin regla: llega como propuesta en la tarjeta *3396, con la frase sugerida para ignorar
+  mails.f1 = ['alertasynotificaciones@an.notificacionesbancolombia.com', fpText, fpHtml];
+  await gmail.syncUser(u, { days: 3 });
+  const pp = db.prepare("SELECT * FROM proposed_movements WHERE user_id = ? AND amount = 50228400").get(u);
+  ok(pp && pp.hint === 'factura programada' && pp.card_id === db.prepare("SELECT id FROM credit_cards WHERE last4 = '3396'").get().id, 'La propuesta trae la tarjeta y la frase para ignorar', JSON.stringify(pp));
+  // 2) Con la regla, los siguientes se ignoran
+  db.prepare("INSERT INTO email_ignores (user_id, pattern) VALUES (?, 'Factura Programada')").run(u);
+  mails.f2 = ['alertasynotificaciones@an.notificacionesbancolombia.com', fpText.replace('502.284,00', '88.000,00').replace('EPM SERVICIOS P', 'CLARO HOGAR'), fpHtml.replace('502.284,00', '88.000,00').replace('EPM SERVICIOS P', 'CLARO HOGAR')];
+  const rIgn = await gmail.syncUser(u, { days: 3 });
+  ok(rIgn.ignorados === 1 && !db.prepare("SELECT 1 FROM proposed_movements WHERE amount = 8800000").get(), 'Con la regla "factura programada" el correo se ignora (sin propuesta)', JSON.stringify(rIgn));
+  ok(!!db.prepare("SELECT 1 FROM processed_emails WHERE message_id = 'f2' AND proposed_id IS NULL").get(), 'El correo ignorado queda marcado para no volver a leerlo');
+  // 3) Sin regla, pero ya registrado como gasto fijo (cobro automático): se toma como duplicado
+  db.prepare('DELETE FROM email_ignores WHERE user_id = ?').run(u);
+  db.prepare("INSERT INTO transactions (user_id, kind, amount, date, description, card_id, expense_type, origin) VALUES (?, 'gasto', 6100000, '2026-11-24', 'Internet Tigo', ?, 'fijo', 'automatico')").run(u, card);
+  mails.f3 = ['alertasynotificaciones@an.notificacionesbancolombia.com', fpText.replace('502.284,00', '61.000,00').replace('EPM SERVICIOS P', 'TIGO'), fpHtml.replace('502.284,00', '61.000,00').replace('EPM SERVICIOS P', 'TIGO')];
+  const rDup = await gmail.syncUser(u, { days: 3 });
+  ok(rDup.duplicados >= 1 && !db.prepare("SELECT 1 FROM proposed_movements WHERE amount = 6100000").get(), 'Si ya está registrado como gasto fijo (mismo valor, ±3 días), no se duplica', JSON.stringify(rDup));
+}
+
 // ---------- Ver el correo dentro de la app
 ok(a && a.email_link === 'https://mail.google.com/mail/u/correo%40gmail.com/#all/m1', 'El enlace abre ese correo en la cuenta correcta de Gmail', a && a.email_link);
 ok(gmail.messageIdFromLink('https://mail.google.com/mail/u/0/#inbox/18c9a7f3b2e4d5a6') === '18c9a7f3b2e4d5a6', 'Reconoce enlaces viejos (#inbox)');

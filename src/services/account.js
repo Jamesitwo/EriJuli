@@ -137,6 +137,7 @@ function exportSheets(userId) {
     name: 'Remitentes y reglas', columns: ['Qué', 'Valor', 'Detalle'],
     rows: [
       ...all('SELECT * FROM email_senders WHERE user_id = ?', userId).map((s) => ['Remitente autorizado', s.sender, s.label || '']),
+      ...all('SELECT * FROM email_ignores WHERE user_id = ?', userId).map((i) => ['Correo ignorado', i.pattern, '']),
       ...all('SELECT r.*, c.name AS cat FROM email_rules r LEFT JOIN categories c ON c.id = r.category_id WHERE r.user_id = ?', userId)
         .map((r) => ['Regla aprendida', r.merchant_pattern, `${KIND[r.kind] || r.kind}${r.cat ? ' → ' + r.cat : ''}`]),
     ],

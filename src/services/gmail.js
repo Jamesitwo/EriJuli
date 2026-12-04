@@ -175,6 +175,12 @@ async function revoke(userId, connectionId = null) {
   deleteConnection(userId, connectionId);
 }
 
+// ---------- correos ignorados ----------
+const normText = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+function listIgnores(userId) {
+  return db.prepare('SELECT * FROM email_ignores WHERE user_id = ? ORDER BY id DESC').all(userId);
+}
+
 // ---------- lectura de correos ----------
 /** Lista remitentes autorizados por la persona (RC-02). */
 function listSenders(userId) {
@@ -368,11 +374,11 @@ function matchAccount(userId, parsed, from) {
 async function syncUser(userId, opts = {}) {
   // Todas las cuentas conectadas (o solo una, si se pide)
   const conns = opts.connectionId ? [getConnection(userId, opts.connectionId)].filter(Boolean) : listConnections(userId);
-  const total = { leidos: 0, propuestos: 0, duplicados: 0, sinProcesar: 0, errores: [] };
+  const total = { leidos: 0, propuestos: 0, duplicados: 0, sinProcesar: 0, ignorados: 0, errores: [] };
   for (const conn of conns) {
     try {
       const r = await syncConnection(userId, conn, opts);
-      for (const k of ['leidos', 'propuestos', 'duplicados', 'sinProcesar']) total[k] += r[k];
+      for (const k of ['leidos', 'propuestos', 'duplicados', 'sinProcesar', 'ignorados']) total[k] += r[k] || 0;
     } catch (e) {
       total.errores.push(`${conn.email}: ${e.message}`);
       if (conns.length === 1) throw e;
@@ -383,15 +389,28 @@ async function syncUser(userId, opts = {}) {
 
 async function syncConnection(userId, conn, opts = {}) {
   const { messages, senders } = await fetchBankEmails(userId, { ...opts, connectionId: conn.id });
-  const result = { leidos: messages.length, propuestos: 0, duplicados: 0, sinProcesar: 0 };
+  const result = { leidos: messages.length, propuestos: 0, duplicados: 0, sinProcesar: 0, ignorados: 0 };
+  const ignores = listIgnores(userId).map((i) => normText(i.pattern));
+  const skip = (id) => db.prepare('INSERT OR IGNORE INTO processed_emails (user_id, message_id, proposed_id, connection_id) VALUES (?, ?, NULL, ?)').run(userId, id, conn.id);
 
   for (const msg of messages) {
     // Duplicado por mensaje ya procesado (RC-10)
     const seen = db.prepare('SELECT id FROM processed_emails WHERE user_id = ? AND message_id = ?').get(userId, msg.id);
     if (seen) { result.duplicados++; continue; }
 
+    // Correos que la persona pidió ignorar (ej. "factura programada")
+    const head = normText(`${msg.subject || ''} ${String(msg.body || msg.snippet || '').slice(0, 900)}`);
+    if (ignores.some((pat) => pat && head.includes(pat))) { skip(msg.id); result.ignorados++; continue; }
+
     const parsed = parseBankEmail(msg, senders);
     const emailLink = webLink(userId, msg.id, conn.email);
+
+    // Ya registrado como gasto fijo (pagado a mano o con cobro automático): mismo valor, ±3 días
+    if (parsed && parsed.kind === 'gasto' && parsed.date) {
+      const fixedDup = db.prepare(`SELECT id FROM transactions WHERE user_id = ? AND kind = 'gasto' AND expense_type = 'fijo' AND amount = ?
+        AND date BETWEEN date(?, '-3 days') AND date(?, '+3 days')`).get(userId, parsed.amount, parsed.date, parsed.date);
+      if (fixedDup) { skip(msg.id); result.duplicados++; continue; }
+    }
 
     // Duplicado contra movimientos manuales (mismo día, valor y descripción)
     if (parsed && parsed.date) {
@@ -438,8 +457,8 @@ async function syncConnection(userId, conn, opts = {}) {
     const status = parsed ? 'propuesto' : 'sin_procesar';
     const info = db.prepare(`INSERT INTO proposed_movements
       (user_id, status, kind, amount, date, description, category_id, income_source_id, container_from_id, container_to_id, card_id,
-       email_sender, email_subject, email_date, email_link, reason)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+       email_sender, email_subject, email_date, email_link, reason, hint)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(userId, status, kind,
         parsed ? parsed.amount : 0,
         (parsed && parsed.date) || todayISO(),
@@ -448,7 +467,8 @@ async function syncConnection(userId, conn, opts = {}) {
         rule ? rule.income_source_id : null,
         fromId, toId, cardId,
         msg.from, msg.subject, msg.date, emailLink,
-        parsed ? notes.join(' · ') : 'No se pudo interpretar este correo: regístralo a mano.');
+        parsed ? notes.join(' · ') : 'No se pudo interpretar este correo: regístralo a mano.',
+        parsed ? (parsed.hint || '') : '');
 
     db.prepare('INSERT OR IGNORE INTO processed_emails (user_id, message_id, proposed_id, connection_id) VALUES (?, ?, ?, ?)').run(userId, msg.id, info.lastInsertRowid, conn.id);
     if (parsed) result.propuestos++; else result.sinProcesar++;
@@ -458,6 +478,6 @@ async function syncConnection(userId, conn, opts = {}) {
 
 module.exports = {
   gmailStatus, authUrl, exchangeCode, getAccessToken, revoke, syncUser,
-  getConnection, listConnections, saveConnection, deleteConnection, listSenders, SCOPES, redirectUri, matchAccount,
+  getConnection, listConnections, saveConnection, deleteConnection, listSenders, listIgnores, normText, SCOPES, redirectUri, matchAccount,
   messageIdFromLink, webLink, getMessage, safeEmailHtml, htmlToText, bodyText,
 };

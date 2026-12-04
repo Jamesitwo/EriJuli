@@ -238,3 +238,12 @@ select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gmail-account { border: 1px solid var(--line); border-radius: var(--radius-md, 12px); padding: var(--space-2) var(--space-3); }
 .gmail-account > summary { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; min-width: 0; }
 .gmail-account-mail { min-width: 0; overflow-wrap: anywhere; flex: 1; }
+.ignore-box { margin-top: var(--space-2); }
+
+/* Bandeja: aprobación masiva */
+.bulk-bar { position: sticky; bottom: 12px; z-index: 30; display: grid; gap: var(--space-2); box-shadow: 0 -6px 24px rgba(20,35,28,.12); }
+.bulk-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.bulk-count { font-size: .875rem; }
+.proposal-head .bulk-pick { width: 20px; height: 20px; accent-color: var(--monte); flex-shrink: 0; margin: 0; }
+.proposal.is-picked { outline: 2px solid var(--monte); outline-offset: -1px; }
+@media (max-width: 720px) { .bulk-bar { bottom: calc(80px + env(safe-area-inset-bottom, 0px)); } .bulk-bar > small { display: none; } }

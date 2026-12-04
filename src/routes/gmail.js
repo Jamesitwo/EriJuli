@@ -86,7 +86,7 @@ router.post('/gmail/sincronizar', async (req, res) => {
       db.prepare('UPDATE gmail_connections SET last_sync_error = ? WHERE user_id = ? AND email = ?').run(err.slice(email.length + 2).slice(0, 300), req.user.id, email);
     }
     log(req.user.id, 'gmail', null, 'sincronizar', `${r.leidos} leídos, ${r.propuestos} propuestos, ${r.duplicados} duplicados, ${r.sinProcesar} sin procesar`);
-    setFlash(req, (r.errores || []).length ? 'warning' : 'success', `Sincronización lista: ${r.leidos} correos leídos, ${r.propuestos} movimientos propuestos, ${r.duplicados} duplicados ignorados, ${r.sinProcesar} sin procesar.${(r.errores || []).length ? ' No se pudo leer: ' + r.errores.join(' | ') : ''}`);
+    setFlash(req, (r.errores || []).length ? 'warning' : 'success', `Sincronización lista: ${r.leidos} correos leídos, ${r.propuestos} movimientos propuestos, ${r.duplicados} duplicados, ${r.sinProcesar} sin procesar${r.ignorados ? `, ${r.ignorados} ignorados por tus reglas` : ''}.${(r.errores || []).length ? ' No se pudo leer: ' + r.errores.join(' | ') : ''}`);
   } catch (e) {
     require('../services/gmailAuto').recordSync(req.user.id, e.message);
     setFlash(req, 'error', e.message);

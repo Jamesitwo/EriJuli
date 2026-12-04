@@ -281,3 +281,29 @@
   sync();
   if (isNew && sel && sel.value && type.value === 'fijo') apply(); // llegó desde "Registrar pago" en Gastos fijos
 })();
+
+// Bandeja: seleccionar varias propuestas y aceptarlas o descartarlas de una vez
+(() => {
+  const form = document.getElementById('bulk-form');
+  if (!form) return;
+  const all = document.getElementById('bulk-all');
+  const picks = [...document.querySelectorAll('.bulk-pick')];
+  const count = document.getElementById('bulk-count');
+  const accept = document.getElementById('bulk-accept');
+  const discard = document.getElementById('bulk-discard');
+  const update = () => {
+    const sel = picks.filter((c) => c.checked);
+    const notReady = sel.filter((c) => c.dataset.ready !== '1').length;
+    count.textContent = sel.length
+      ? `${sel.length} seleccionada${sel.length === 1 ? '' : 's'}${notReady ? ` · ${notReady} sin cuenta (se quedarán en la Bandeja)` : ''}`
+      : 'Ninguna seleccionada';
+    accept.disabled = discard.disabled = !sel.length;
+    accept.textContent = sel.length ? `Aceptar ${sel.length}` : 'Aceptar seleccionadas';
+    const readyPicks = picks.filter((c) => c.dataset.ready === '1');
+    all.checked = readyPicks.length > 0 && readyPicks.every((c) => c.checked);
+    picks.forEach((c) => c.closest('.proposal')?.classList.toggle('is-picked', c.checked));
+  };
+  all.addEventListener('change', () => { picks.forEach((c) => { if (c.dataset.ready === '1') c.checked = all.checked; }); update(); });
+  picks.forEach((c) => c.addEventListener('change', update));
+  update();
+})();

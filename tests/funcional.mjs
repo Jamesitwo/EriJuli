@@ -238,6 +238,52 @@ try {
   await step('Autorizar remitente', '/gmail/remitentes', { sender: 'alertas@bancolombia.com.co', label: 'Bancolombia', bank_id: bank.id });
   await get('/bandeja');
   r = await post('/gmail/automatico', { minutos: '7' }); ok(/^error/.test(await flashOf(r.loc)), 'Frecuencia de revisión inválida se rechaza');
+  { // Ignorar correos como este
+    const run5 = (sql, ...a) => { const d = new DatabaseSync(DB); try { return d.prepare(sql).run(...a); } finally { d.close(); } };
+    const p1 = run5(`INSERT INTO proposed_movements (user_id, status, kind, amount, date, description, email_sender, email_subject, hint) VALUES (?, 'propuesto', 'gasto', 100, ?, 'Pago factura EPM', 'alertas@banco.co', 'Alertas', 'factura programada')`, U, dates0()).lastInsertRowid;
+    const p2 = run5(`INSERT INTO proposed_movements (user_id, status, kind, amount, date, description, email_sender, email_subject, hint) VALUES (?, 'propuesto', 'gasto', 200, ?, 'Pago factura Claro', 'alertas@banco.co', 'Alertas', 'factura programada')`, U, dates0()).lastInsertRowid;
+    r = await get('/bandeja'); ok(new RegExp('action="/bandeja/' + p1 + '/ignorar"').test(r.text) && /value="factura programada"/.test(r.text), 'Cada propuesta ofrece "Ignorar correos como este" con la frase sugerida');
+    await step('Ignorar correos como este', `/bandeja/${p1}/ignorar`, { pattern: 'factura programada' });
+    ok(!!one("SELECT 1 FROM email_ignores WHERE user_id = ? AND pattern = 'factura programada'", U), 'Se guarda la regla para ignorar');
+    ok(one('SELECT status s FROM proposed_movements WHERE id = ?', p1).s === 'descartado' && one('SELECT status s FROM proposed_movements WHERE id = ?', p2).s === 'descartado', 'Se descartan la propuesta y las pendientes con la misma frase');
+    r = await get('/bandeja'); ok(/Correos ignorados \(1\)/.test(r.text) && /factura programada/.test(r.text), 'La Bandeja lista las frases ignoradas');
+    r = await post('/bandeja/ignorados', { pattern: 'ab' }); ok(/^error/.test(await flashOf(r.loc)), 'Frase demasiado corta se rechaza');
+    const ig = one("SELECT id FROM email_ignores WHERE user_id = ? AND pattern = 'factura programada'", U).id;
+    await get('/bandeja');
+    await step('Dejar de ignorar', `/bandeja/ignorados/${ig}/eliminar`, {});
+    ok(!one('SELECT 1 FROM email_ignores WHERE id = ?', ig), 'Se puede quitar una frase ignorada');
+    await get('/bandeja');
+  }
+  { // Aprobar varias propuestas a la vez
+    const run6 = (sql, ...a) => { const d = new DatabaseSync(DB); try { return d.prepare(sql).run(...a); } finally { d.close(); } };
+    const mk = (kind, amount, desc, from, to) => run6(`INSERT INTO proposed_movements (user_id, status, kind, amount, date, description, container_from_id, container_to_id, email_sender)
+      VALUES (?, 'propuesto', ?, ?, ?, ?, ?, ?, 'alertas@banco.co')`, U, kind, amount, dates0(), desc, from, to).lastInsertRowid;
+    const a1 = mk('gasto', 1230000, 'Masivo gasto', cuenta.id, null);
+    const a2 = mk('ingreso', 4560000, 'Masivo ingreso', null, cuenta.id);
+    const a3 = mk('gasto', 7890000, 'Masivo sin cuenta', null, null);
+    r = await get('/bandeja');
+    ok(/id="bulk-form"/.test(r.text) && new RegExp('value="' + a1 + '" form="bulk-form" data-ready="1"').test(r.text) && new RegExp('value="' + a3 + '" form="bulk-form" data-ready="0"').test(r.text), 'La Bandeja permite seleccionar varias (y marca las que les falta cuenta)');
+    const c0b = bal(cuenta.id);
+    const body = new URLSearchParams([['_csrf', csrf], ['accion', 'aceptar'], ['ids', String(a1)], ['ids', String(a2)], ['ids', String(a3)]]).toString();
+    r = await req('/bandeja/masivo', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+    const fl = await flashOf(r.loc);
+    ok(/2 movimientos aceptados/.test(fl) && /1 quedaron en la Bandeja/.test(fl), 'Acepta las listas y avisa cuáles quedaron pendientes', fl);
+    const st = (id) => one('SELECT status s, transaction_id t FROM proposed_movements WHERE id = ?', id);
+    ok(st(a1).s === 'aceptado' && st(a2).s === 'aceptado' && st(a3).s === 'propuesto', 'Las aceptadas cambian de estado; la incompleta sigue en la Bandeja');
+    ok(bal(cuenta.id) === c0b - 1230000 + 4560000, 'Los saldos reflejan lo aceptado en bloque');
+    ok(one('SELECT origin o FROM transactions WHERE id = ?', st(a1).t).o === 'email', 'Los movimientos aceptados quedan con origen correo');
+    // Reenviar el mismo formulario no duplica
+    await get('/bandeja');
+    const again = new URLSearchParams([['_csrf', csrf], ['accion', 'aceptar'], ['ids', String(a1)]]).toString();
+    await req('/bandeja/masivo', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: again });
+    ok(one("SELECT COUNT(*) n FROM transactions WHERE description = 'Masivo gasto'").n === 1, 'Aceptar dos veces no duplica el movimiento');
+    await get('/bandeja');
+    const disc = new URLSearchParams([['_csrf', csrf], ['accion', 'descartar'], ['ids', String(a3)]]).toString();
+    r = await req('/bandeja/masivo', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: disc });
+    ok(st(a3).s === 'descartado' && /1 propuesta descartada/.test(await flashOf(r.loc)), 'Descartar varias a la vez');
+    run6("DELETE FROM transactions WHERE description IN ('Masivo gasto', 'Masivo ingreso')");
+    await get('/bandeja');
+  }
   r = await get('/gmail/conectar'); ok([200, 302].includes(r.status), 'Conectar Gmail responde', `${r.status} ${r.loc}`);
 
   // ----- Configuración y categorías
