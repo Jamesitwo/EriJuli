@@ -53,6 +53,12 @@ function requireAuth(req, res, next) {
 
 /** Mensajes flash sencillos en sesión. */
 function flash(req, res, next) {
+  // Una página que el navegador prepara por adelantado no se "come" el aviso pendiente
+  if (/prefetch|prerender/i.test(String(req.headers['sec-purpose'] || req.headers.purpose || ''))) {
+    res.locals.flash = null;
+    res.locals.setFlash = (type, text) => { req.session.flash = { type, text }; };
+    return next();
+  }
   res.locals.flash = req.session.flash || null;
   delete req.session.flash;
   res.locals.setFlash = (type, text) => { req.session.flash = { type, text }; };

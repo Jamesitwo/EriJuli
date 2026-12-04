@@ -60,6 +60,7 @@ try {
   await get('/registro');
   let r = await post('/registro', { name: 'Sin consentimiento', email: 'nc@erijuli.co', password: 'secreto123', currency: 'COP', period_type: 'mensual' });
   ok(r.status === 302 && /registro/.test(r.loc || '') && !one("SELECT 1 FROM users WHERE email = 'nc@erijuli.co'"), 'Registro exige aceptar la privacidad (RN-04)', r.loc);
+  r = await get('/login'); ok(!/speculationrules/.test(r.text), 'Sin sesión no se prepara nada por adelantado');
   r = await get('/privacidad'); ok(r.status === 200 && /uso limitado/i.test(r.text) && /gmail\.readonly/.test(r.text), 'Política de privacidad pública (RN-04)', r.status);
   await get('/registro');
   r = await post('/registro', { name: 'Julieth Prueba', email: 'qa@erijuli.co', password: 'secreto123', currency: 'COP', period_type: 'mensual', acepto_privacidad: '1' });
@@ -506,6 +507,10 @@ try {
     ok(rc.headers.get('content-encoding') === 'br' && /immutable/.test(rc.headers.get('cache-control') || ''), 'CSS comprimido y guardado en el navegador');
     const rh = await fetch(BASE + '/movimientos', { headers: { cookie, 'accept-encoding': 'gzip' } });
     ok(rh.headers.get('content-encoding') === 'gzip' && (await rh.text()).includes('Movimientos'), 'Páginas comprimidas');
+    r = await get('/'); ok(/type="speculationrules"/.test(r.text) && /"\/logout"/.test(r.text), 'Con sesión, las páginas del menú se preparan por adelantado (sin salir ni descargar)');
+    { const d = new DatabaseSync(DB); for (const row of d.prepare('SELECT sid, sess FROM sessions').all()) { const o = JSON.parse(row.sess); if (o.userId === U) { o.flash = { type: 'success', text: 'Aviso de prueba' }; d.prepare('UPDATE sessions SET sess = ? WHERE sid = ?').run(JSON.stringify(o), row.sid); } } d.close(); }
+    const pre = await fetch(BASE + '/movimientos', { headers: { cookie, 'sec-purpose': 'prefetch' } }); await pre.text();
+    r = await get('/'); ok(r.text.includes('Aviso de prueba'), 'Una página preparada por adelantado no se come el aviso');
     const rf = await fetch(BASE + '/fonts/figtree.woff2');
     ok(rf.status === 200 && /immutable/.test(rf.headers.get('cache-control') || ''), 'Fuentes servidas por la app'); }
 

@@ -1,5 +1,5 @@
 // Service Worker: la app abre rápido y funciona sin conexión en modo lectura
-const CACHE = 'erijuli-v24';
+const CACHE = 'erijuli-v25';
 const SHELL = ['/fonts/figtree.woff2', '/fonts/bricolage-grotesque.woff2', '/css/app.css', '/css/controles.css', '/js/app.js', '/js/controles.js', '/js/ux.js', '/css/ux.css', '/js/features.js', '/css/features.css', '/js/animaciones.js', '/css/animaciones.css', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -8,7 +8,9 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys()
+    // Navigation preload: el celular pide la página mientras el service worker termina de despertar
+    (self.registration.navigationPreload ? self.registration.navigationPreload.enable().catch(() => {}) : Promise.resolve())
+      .then(() => caches.keys())
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
@@ -23,7 +25,7 @@ self.addEventListener('fetch', (e) => {
   // Páginas: red primero, caché como respaldo (modo sin conexión)
   if (req.mode === 'navigate') {
     e.respondWith(
-      fetch(req)
+      Promise.resolve(e.preloadResponse).then((pre) => pre || fetch(req))
         .then((res) => {
           // Copia para usar sin conexión (nunca lo marcado como privado, p. ej. los correos)
           if (res.ok && !/no-store/.test(res.headers.get('Cache-Control') || '')) {

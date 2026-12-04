@@ -2,10 +2,11 @@
    Confirmaciones, avisos, estados de carga, selector con tarjetas, saludo, movimiento suave. */
 
 /* Entrada suave de la página (desactivada si la persona pidió menos movimiento) */
-.ej-ready .content > *:not(.ej-toast) { animation: ej-rise .32s ease backwards; }
-.ej-ready .content > *:nth-child(2) { animation-delay: .03s; }
-.ej-ready .content > *:nth-child(3) { animation-delay: .06s; }
-.ej-ready .content > *:nth-child(n+4) { animation-delay: .09s; }
+/* Solo al abrir la app: al pasar de una página a otra el contenido aparece de una (la transición ya da la sensación de cambio) */
+.ej-first.ej-ready .content > *:not(.ej-toast) { animation: ej-rise .32s ease backwards; }
+.ej-first.ej-ready .content > *:nth-child(2) { animation-delay: .03s; }
+.ej-first.ej-ready .content > *:nth-child(3) { animation-delay: .06s; }
+.ej-first.ej-ready .content > *:nth-child(n+4) { animation-delay: .09s; }
 @keyframes ej-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) *, :root:not([data-motion="on"]) *::before, :root:not([data-motion="on"]) *::after { animation: none !important; transition: none !important; } }
 

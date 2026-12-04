@@ -28,7 +28,7 @@
     const target = Number(m[2].replace(/\./g, ''));
     if (!target || target < 1000) return;
     const [, pre, , dec = '', post] = m;
-    const start = performance.now(), dur = Math.min(600, 280 + Math.log10(target) * 45);
+    const start = performance.now(), dur = Math.min(450, 220 + Math.log10(target) * 35);
     el.classList.add('is-counting');
     el.style.minWidth = el.offsetWidth + 'px';
     const step = (t) => {
@@ -40,7 +40,8 @@
     };
     requestAnimationFrame(step);
   }
-  const targets = $$('.hero-amount, .pocket-amount, .legend dd, .ccard .num strong');
+  // Las cifras solo "cuentan" al abrir la app; al pasar de página se ven de una vez
+  const targets = document.documentElement.classList.contains('ej-first') ? $$('.hero-amount, .pocket-amount, .legend dd, .ccard .num strong') : [];
   if ('IntersectionObserver' in window) {
     const io = new IntersectionObserver((entries) => entries.forEach((e) => { if (e.isIntersecting) { countUp(e.target); io.unobserve(e.target); } }), { threshold: .4 });
     targets.forEach((t) => io.observe(t));

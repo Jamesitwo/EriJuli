@@ -12,27 +12,29 @@
 .sidebar { view-transition-name: ej-sidebar; }
 .bottom-nav { view-transition-name: ej-bottomnav; }
 .topbar-title { view-transition-name: ej-title; }
-::view-transition-old(root) { animation: ej-vt-out .1s ease both; }
-::view-transition-new(root) { animation: ej-vt-in .2s var(--ease-out) both; }
+::view-transition-old(root) { animation: ej-vt-out .08s ease both; }
+::view-transition-new(root) { animation: ej-vt-in .14s var(--ease-out) both; }
 ::view-transition-old(ej-title) { animation: ej-vt-out .1s ease both; }
-::view-transition-new(ej-title) { animation: ej-title-in .22s var(--ease-out) both; }
+::view-transition-new(ej-title) { animation: ej-title-in .16s var(--ease-out) both; }
+::view-transition-group(*) { animation-duration: .14s; }
 ::view-transition-group(ej-sidebar), ::view-transition-group(ej-bottomnav) { animation: none; }
 @keyframes ej-vt-out { to { opacity: 0; transform: translateY(-4px); } }
 @keyframes ej-vt-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes ej-title-in { from { opacity: 0; transform: translateX(-10px); } }
 
 /* ---------- Barras que se llenan ---------- */
-.progress-bar, .meter-bar, .pocket .progress-bar, .ej-goal-bar > span {
+/* Las animaciones de entrada (cascada, barras, cifras) solo al abrir la app; al pasar de página el contenido sale de una */
+.ej-first .progress-bar, .ej-first .meter-bar, .ej-first .pocket .progress-bar, .ej-first .ej-goal-bar > span {
   animation: ej-fill .55s var(--ease-out) both;
 }
 @keyframes ej-fill { from { clip-path: inset(0 100% 0 0 round 999px); } to { clip-path: inset(0 0 0 0 round 999px); } }
 .progress-bar.warning, .seg-pend { background-size: 200% 100%; }
-.progress-bar.danger { animation: ej-fill .55s var(--ease-out) both, ej-pulse-danger 2.4s ease-in-out .8s 2; }
+.ej-first .progress-bar.danger { animation: ej-fill .55s var(--ease-out) both, ej-pulse-danger 2.4s ease-in-out .8s 2; }
 @keyframes ej-pulse-danger { 50% { filter: brightness(1.25); } }
 
 /* ---------- Listas que entran en cascada ---------- */
-.ej-ready .stack > .tx-row, .ej-ready .stack > .bank-row, .ej-ready .stack > div > .tx-row,
-.ej-ready .pockets > .pocket, .ej-ready .cards-grid > .ccard, .ej-ready .menu-list > a, .ej-ready .stack > .limit-row {
+.ej-first.ej-ready .stack > .tx-row, .ej-first.ej-ready .stack > .bank-row, .ej-first.ej-ready .stack > div > .tx-row,
+.ej-first.ej-ready .pockets > .pocket, .ej-first.ej-ready .cards-grid > .ccard, .ej-first.ej-ready .menu-list > a, .ej-first.ej-ready .stack > .limit-row {
   animation: ej-rise .26s var(--ease-out) backwards;
   animation-delay: calc(var(--i, 0) * 22ms);
 }
@@ -46,7 +48,7 @@
   a.alert:hover .ic { transform: translateX(3px); }
   a.alert .ic { transition: transform var(--dur-2) var(--ease-out); }
 }
-.pocket::before { transform-origin: left; animation: ej-seam .45s var(--ease-out) .1s backwards; }
+.ej-first .pocket::before { transform-origin: left; animation: ej-seam .45s var(--ease-out) .1s backwards; }
 @keyframes ej-seam { from { transform: scaleX(0); } }
 
 /* ---------- Botones ---------- */
@@ -72,7 +74,7 @@
 
 /* Navegación: el ícono activo da un saltico y lleva una marca */
 .bottom-nav a.active .bn-icon { animation: ej-hop .3s var(--ease-spring) both; }
-.bottom-nav a.active::after { content: ""; position: absolute; top: -9px; left: 50%; width: 22px; height: 3px; margin-left: -11px; border-radius: 0 0 3px 3px; background: var(--monte); animation: ej-grow-x .35s var(--ease-out) both; }
+.bottom-nav a.active::after { content: ""; position: absolute; top: -9px; left: 50%; width: 22px; height: 3px; margin-left: -11px; border-radius: 0 0 3px 3px; background: var(--monte); animation: ej-grow-x .2s var(--ease-out) both; }
 @keyframes ej-hop { 40% { transform: translateY(-4px); } }
 @keyframes ej-grow-x { from { transform: scaleX(0); } }
 .side-nav a { transition: background-color var(--dur-1), color var(--dur-1), transform var(--dur-1); }
@@ -129,7 +131,8 @@ details[open]:has(.ej-panel:not([hidden]))::details-content { overflow: visible;
 .chart-end { animation: ej-pop-in .5s var(--ease-spring) 1.3s backwards; }
 .chart-end::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid var(--monte); animation: ej-ping 2s ease-out 1.8s infinite; }
 @keyframes ej-ping { from { transform: scale(.6); opacity: .8; } to { transform: scale(1.8); opacity: 0; } }
-.bar-in, .bar-ex { transform-box: fill-box; transform-origin: bottom; animation: ej-bar .45s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 25ms); }
+.bar-in, .bar-ex { transform-box: fill-box; transform-origin: bottom; }
+.ej-first .bar-in, .ej-first .bar-ex { animation: ej-bar .45s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 25ms); }
 @keyframes ej-bar { from { transform: scaleY(0); } }
 
 /* ---------- Bloqueo ---------- */
